@@ -14,6 +14,7 @@ from jobs.models import PlanCard, ProducedItem, Scene
 from jobs.picture_rules import (
     BEFORE_IDEAS,
     CLOTHES_BEFORE_IDEAS,
+    DEC29_CLOTHES_BEFORE_IDEAS,
     OLD_BEFORE_IDEAS_ALL,
     split_picture_answer,
 )
@@ -138,8 +139,13 @@ def append_to(call: ToolCall) -> str:
 
 
 def _before_ideas(session: Session) -> str:
-    """The note before the ideas, with the try-on when the page sells clothes a person wears."""
-    return CLOTHES_BEFORE_IDEAS if try_on.sells_clothes(session) else BEFORE_IDEAS
+    """The note before the ideas, with the clothes ad when the page sells clothes a person wears."""
+    if not try_on.sells_clothes(session):
+        return BEFORE_IDEAS
+    # A summary took the note away after the card was made: the card's idea keeps its own words.
+    if try_on.holds_older_clothes_ad(_card_ideas(session.plan_cards.last())):
+        return DEC29_CLOTHES_BEFORE_IDEAS
+    return CLOTHES_BEFORE_IDEAS
 
 
 def _gave_page_advice(session: Session) -> bool:

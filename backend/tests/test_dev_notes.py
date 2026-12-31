@@ -1,5 +1,5 @@
-"""Dev notes (spec #1974): staff's private notes on one scene or the whole ad of a finished
-video, each with its own link, read by staff and by a thread holding the machine key."""
+"""Dev notes (spec #1974): staff's one private note per chat, with its own link, which remembers
+the ad and version last typed on; read by staff and by a thread holding the machine key."""
 
 from typing import Any
 
@@ -9,7 +9,7 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from chat import messages
-from chat.models import Attachment, DevNote, Message, Session
+from chat.models import Attachment, ChatDevNote, DevNote, Message, Session
 from jobs.models import Job, ProducedItem, Product
 from jobs.work import made_on_now
 
@@ -74,132 +74,125 @@ def finished(job: Job, version: int = 1, **made: object) -> ProducedItem:
     )
 
 
-def put(client: APIClient, chat: Session, **spot: object) -> dict[str, Any]:
-    answer = client.put(f"/api/sessions/{chat.pk}/dev-notes/", spot, format="json")
+def put(client: APIClient, chat: Session, **said: object) -> dict[str, Any]:
+    answer = client.put(f"/api/sessions/{chat.pk}/dev-note/", said, format="json")
     assert answer.status_code == 200, answer.content
-    found: dict[str, Any] = answer.json()
+    found: dict[str, Any] = answer.json()["note"]
     return found
 
 
-def test_a_scene_note_is_saved_per_spot_and_saved_again_in_place() -> None:
+def test_a_chat_has_one_note_which_follows_the_ad_and_version_last_typed_on() -> None:
     julian = staff()
     client = signed_in_client(julian)
     chat = Session.objects.create(name="Copper cuff", owner=shop_owner())
     job = ad(chat)
+    ad(chat, 2)
+    assert client.get(f"/api/sessions/{chat.pk}/dev-note/").json() == {"note": None}
+
+    before = put(client, chat, ad=2, version=None, text="Wait for the video.")
     finished(job, 1)
     finished(job, 2)
+    after = put(client, chat, ad=1, version=2, text="Wait for the video. Clasp drawn wrong.")
 
-    first = put(client, chat, ad=1, version=2, scene=2, text="Clasp drawn wrong.")
-    again = put(client, chat, ad=1, version=2, scene=2, text="Clasp drawn wrong. Fixed in v3?")
-    put(client, chat, ad=1, version=1, scene=2, text="Older video, same scene.")
-    put(client, chat, ad=1, version=2, scene=None, text="Testing real-photo branch.")
-
-    assert again["id"] == first["id"]
-    assert DevNote.objects.count() == 3
-    assert DevNote.objects.get(pk=first["id"]).updated_by == julian
-    read = client.get(f"/api/sessions/{chat.pk}/dev-notes/").json()
-    spots = {(note["version"], note["scene"]): note["text"] for note in read}
-    assert spots == {
-        (2, 2): "Clasp drawn wrong. Fixed in v3?",
-        (1, 2): "Older video, same scene.",
-        (2, None): "Testing real-photo branch.",
-    }
+    assert (before["ad"], before["version"]) == (2, None)
+    assert (after["ad"], after["version"]) == (1, 2)
+    assert ChatDevNote.objects.get().updated_by == julian
+    assert client.get(f"/api/sessions/{chat.pk}/dev-note/").json() == {"note": after}
+    assert after["text"] == "Wait for the video. Clasp drawn wrong."
 
 
-def test_a_note_carries_absolute_links_to_its_page_the_chat_spot_and_the_scene() -> None:
+def test_a_note_carries_absolute_links_to_its_page_the_chat_and_the_video() -> None:
     chat = Session.objects.create(name="Copper cuff", owner=shop_owner())
-    job = ad(chat, 2)
-    video = finished(job, 1)
+    video = finished(ad(chat, 2), 1)
 
-    note = put(signed_in_client(staff()), chat, ad=2, version=1, scene=2, text="Hand blurs.")
+    note = put(signed_in_client(staff()), chat, ad=2, version=1, text="Hand blurs.")
 
+    assert note["id"] == str(chat.pk)
     assert note["machine"] == "prototype"
     assert note["chat"] == {
         "id": str(chat.pk),
         "name": "Copper cuff",
         "owner_email": "owner@shop.test",
     }
-    assert (note["ad"], note["version"], note["scene"]) == (2, 1, 2)
-    # Scene 2 is cut in two places: it spans from the first start to the last end.
-    assert (note["start"], note["end"]) == (3, 7)
     assert note["stamp"] is None
-    links = note["links"]
-    assert links["page"] == f"{BASE}/dev-notes/{note['id']}"
-    assert links["chat"] == f"{BASE}/chats/{chat.pk}?ad=2&version=1&scene=2"
-    assert links["video"] == f"{BASE}/media/{video.file}#t=3"
-    assert links["clip"] == f"{BASE}/media/clip_2.mp4"
-    assert links["picture"] == f"{BASE}/media/start_2.jpg"
+    assert note["links"] == {
+        "page": f"{BASE}/dev-notes/{chat.pk}",
+        "chat": f"{BASE}/chats/{chat.pk}?ad=2&version=1",
+        "video": f"{BASE}/media/{video.file}#t=0",
+        # The video's first scene's.
+        "clip": f"{BASE}/media/clip_1.mp4",
+        "picture": f"{BASE}/media/start_1.jpg",
+    }
 
 
-def test_a_whole_ad_note_plays_from_the_start_and_its_chat_link_names_no_scene() -> None:
-    chat = Session.objects.create(name="Cuff")
-    finished(ad(chat), 1)
-
-    note = put(signed_in_client(staff()), chat, ad=1, version=1, scene=None, text="Too slow.")
-
-    assert (note["start"], note["end"]) == (0, 9)
-    assert note["links"]["chat"] == f"{BASE}/chats/{chat.pk}?ad=1&version=1"
-    assert note["links"]["video"].endswith("#t=0")
-    # Its small picture and clip are the video's first scene's.
-    assert note["links"]["clip"] == f"{BASE}/media/clip_1.mp4"
-    assert note["links"]["picture"] == f"{BASE}/media/start_1.jpg"
-
-
-def test_an_ad_with_no_finished_video_notes_a_scene_and_shows_its_newest_clip() -> None:
+def test_a_note_typed_before_the_ad_has_a_video_shows_its_newest_clip() -> None:
     chat = Session.objects.create(name="Cuff")
     job = ad(chat)
     scene = job.scenes.create(number=3)
     scene.produced.create(job=job, kind=ProducedItem.Kind.CLIP, version=1, file="old.mp4")
     scene.produced.create(job=job, kind=ProducedItem.Kind.CLIP, version=2, file="new.mp4")
 
-    note = put(signed_in_client(staff()), chat, ad=1, version=None, scene=3, text="Wait for v2.")
+    note = put(signed_in_client(staff()), chat, ad=1, version=None, text="Wait for v2.")
 
-    assert (note["version"], note["start"], note["end"]) == (None, None, None)
     assert note["links"]["video"] == ""
     assert note["links"]["clip"] == f"{BASE}/media/new.mp4"
-    assert note["links"]["chat"] == f"{BASE}/chats/{chat.pk}?ad=1&scene=3"
+    assert note["links"]["chat"] == f"{BASE}/chats/{chat.pk}?ad=1"
 
 
-def test_a_spot_that_does_not_exist_is_refused() -> None:
+@pytest.mark.parametrize(("number", "version"), [(4, None), (1, 7), (None, 1), (10**30, 1)])
+def test_an_ad_or_version_the_chat_does_not_have_still_keeps_the_words(
+    number: int | None, version: int | None
+) -> None:
+    chat = Session.objects.create(name="Cuff")
+    finished(ad(chat), 1)
+
+    note = put(signed_in_client(staff()), chat, ad=number, version=version, text="Kept")
+
+    assert (note["text"], note["ad"], note["version"]) == ("Kept", None, None)
+    assert note["links"]["chat"] == f"{BASE}/chats/{chat.pk}"
+    assert note["links"]["clip"] == note["links"]["picture"] == ""
+
+
+def test_a_save_from_a_page_opened_before_the_change_fails_and_leaves_the_note() -> None:
+    """That page shows an empty box per version: read as the chat's note, it would wipe it."""
     chat = Session.objects.create(name="Cuff")
     finished(ad(chat), 1)
     client = signed_in_client(staff())
-    url = f"/api/sessions/{chat.pk}/dev-notes/"
+    put(client, chat, ad=1, version=1, text="Kept")
 
-    no_ad = client.put(url, {"ad": 4, "version": None, "scene": None, "text": "x"}, format="json")
-    no_version = client.put(url, {"ad": 1, "version": 7, "scene": 1, "text": "x"}, format="json")
+    old = {"ad": 1, "version": 1, "scene": None, "text": ""}
+    answer = client.put(f"/api/sessions/{chat.pk}/dev-notes/", old, format="json")
 
-    assert no_ad.status_code == no_version.status_code == 400
-    assert not DevNote.objects.exists()
+    assert answer.status_code == 404
+    assert ChatDevNote.objects.get().text == "Kept"
 
 
-def test_a_blank_note_leaves_the_lists_but_keeps_its_link() -> None:
+def test_a_blank_note_leaves_the_list_but_keeps_its_link() -> None:
     chat = Session.objects.create(name="Cuff")
-    finished(ad(chat), 1)
     client = signed_in_client(staff())
-    note = put(client, chat, ad=1, version=1, scene=1, text="Gone soon")
+    put(client, chat, text="Gone soon")
 
-    put(client, chat, ad=1, version=1, scene=1, text="  \n")
+    put(client, chat, text="  \n")
 
-    assert client.get(f"/api/sessions/{chat.pk}/dev-notes/").json() == []
     assert client.get("/api/dev-notes/").json() == []
-    assert client.get(f"/api/dev-notes/{note['id']}/").status_code == 200
+    assert client.get(f"/api/dev-notes/{chat.pk}/").status_code == 200
 
 
 def test_an_account_that_is_not_staff_is_refused_everywhere() -> None:
     owner = shop_owner()
     chat = Session.objects.create(name="Cuff", owner=owner)
-    finished(ad(chat), 1)
-    note = put(signed_in_client(staff()), chat, ad=1, version=1, scene=1, text="Mine")
+    old = DevNote.objects.create(job=ad(chat), text="Old")
+    put(signed_in_client(staff()), chat, text="Mine")
     client = signed_in_client(owner)
 
-    assert client.get(f"/api/sessions/{chat.pk}/dev-notes/").status_code == 403
-    spot = {"ad": 1, "version": 1, "scene": 1, "text": "theirs"}
-    assert client.put(f"/api/sessions/{chat.pk}/dev-notes/", spot, format="json").status_code == 403
+    url = f"/api/sessions/{chat.pk}/dev-note/"
+    assert client.get(url).status_code == 403
+    assert client.put(url, {"text": "theirs"}, format="json").status_code == 403
     assert client.get("/api/dev-notes/").status_code == 403
-    assert client.get(f"/api/dev-notes/{note['id']}/").status_code == 403
-    assert client.delete(f"/api/dev-notes/{note['id']}/").status_code == 403
-    assert DevNote.objects.get().text == "Mine"
+    assert client.get(f"/api/dev-notes/{chat.pk}/").status_code == 403
+    assert client.get(f"/api/dev-notes/{old.pk}/").status_code == 403
+    assert client.delete(f"/api/dev-notes/{chat.pk}/").status_code == 403
+    assert ChatDevNote.objects.get().text == "Mine"
 
 
 def test_the_machine_key_reads_every_note_newest_first_and_one_by_its_id(
@@ -209,18 +202,14 @@ def test_the_machine_key_reads_every_note_newest_first_and_one_by_its_id(
     client = signed_in_client(staff())
     first = Session.objects.create(name="Cuff")
     second = Session.objects.create(name="Mug")
-    finished(ad(first), 1)
-    finished(ad(second), 1)
-    older = put(client, first, ad=1, version=1, scene=1, text="Older")
-    newer = put(client, second, ad=1, version=1, scene=None, text="Newer\nsecond line")
+    put(client, first, text="Older")
+    put(client, second, text="Newer\nsecond line")
 
     thread = APIClient(HTTP_AUTHORIZATION="Bearer the-right-key")
     listed = thread.get("/api/dev-notes/").json()
-    one = thread.get(f"/api/dev-notes/{older['id']}/").json()
 
-    assert [note["id"] for note in listed] == [newer["id"], older["id"]]
-    assert one["text"] == "Older"
-    assert one["links"]["page"] == f"{BASE}/dev-notes/{older['id']}"
+    assert [note["id"] for note in listed] == [str(second.pk), str(first.pk)]
+    assert thread.get(f"/api/dev-notes/{first.pk}/").json()["text"] == "Older"
     assert APIClient().get("/api/dev-notes/").status_code in (401, 403)
 
 
@@ -301,15 +290,23 @@ def test_an_ad_gone_back_to_an_earlier_cut_shows_each_message_its_own_version() 
     assert "made_on" not in shown[1]
 
 
-def test_staff_delete_a_note_and_it_is_gone_everywhere() -> None:
-    chat = Session.objects.create(name="Cuff")
-    finished(ad(chat), 1)
+def test_an_old_link_opens_its_chats_note_and_delete_ends_every_link() -> None:
+    chat, other = Session.objects.create(name="Cuff"), Session.objects.create(name="Mug")
+    job = ad(chat)
+    old = DevNote.objects.create(job=job, finished=finished(job, 1), text="Old words")
+    kept = DevNote.objects.create(job=ad(other), text="Another chat's")
     client = signed_in_client(staff())
-    gone = put(client, chat, ad=1, version=1, scene=1, text="Done testing")
-    kept = put(client, chat, ad=1, version=1, scene=None, text="Still testing")
+    put(client, chat, ad=1, version=1, text="Done testing")
+    put(client, other, text="Still testing")
 
-    assert client.delete(f"/api/dev-notes/{gone['id']}/").status_code == 204
+    assert client.get(f"/api/dev-notes/{old.pk}/").json()["text"] == "Done testing"
+    # A list opened before the change offers to delete one version's note, not the chat's.
+    assert client.delete(f"/api/dev-notes/{old.pk}/").status_code == 405
 
-    assert [note["id"] for note in client.get("/api/dev-notes/").json()] == [kept["id"]]
-    assert client.get(f"/api/dev-notes/{gone['id']}/").status_code == 404
-    assert client.delete(f"/api/dev-notes/{gone['id']}/").status_code == 404
+    assert client.delete(f"/api/dev-notes/{chat.pk}/").status_code == 204
+
+    assert [note["text"] for note in client.get("/api/dev-notes/").json()] == ["Still testing"]
+    assert client.get(f"/api/dev-notes/{chat.pk}/").status_code == 404
+    assert client.get(f"/api/dev-notes/{old.pk}/").status_code == 404
+    assert client.delete(f"/api/dev-notes/{chat.pk}/").status_code == 404
+    assert DevNote.objects.get() == kept

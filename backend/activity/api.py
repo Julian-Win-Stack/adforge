@@ -3,6 +3,7 @@ of them ("Read API"). The write addresses hold none of the words privacy blocker
 a shop running one would send nothing, and answer 204 whatever was stored: recording never
 changes what the person sees. The read endpoints are staff's, and the machine key's."""
 
+import uuid
 from typing import Any
 
 from django.conf import settings
@@ -27,12 +28,15 @@ from chat.sharing import watch_link, working_link
 from . import (
     answer_mail,
     fix_pointer,
+    in_the_app,
     post_question,
     ready_mail,
     recording,
     screens,
+    sent_days,
     shared_download,
     shared_question,
+    shop_chats,
     shops,
     staff_looks,
     timeline,
@@ -332,6 +336,27 @@ class Shops(APIView):
         return Response(shops.everything())
 
 
+class InTheApp(APIView):
+    """GET /api/activity/in-the-app/: every shop with an account, by when it last came, and what it
+    did that day (activity/in_the_app.py)."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def get(self, request: Request) -> Response:
+        return Response(in_the_app.everything())
+
+
+class SentDays(APIView):
+    """GET /api/activity/shops/days/: every day a video was sent, with what each shop did with that
+    day's videos (activity/sent_days.py)."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def get(self, request: Request) -> Response:
+        base_url = settings.PUBLIC_APP_URL or request.build_absolute_uri("/")
+        return Response(sent_days.by_day(base_url))
+
+
 class OneShop(APIView):
     """GET /api/activity/shops/one/?key=: everything about one shop of that list. The key
     "account:<user id>" finds the shop whose account it is."""
@@ -344,6 +369,44 @@ class OneShop(APIView):
         if found is None:
             raise Http404
         return Response(found)
+
+
+class ShopChats(APIView):
+    """GET /api/activity/chats/: every chat of a shop's account (activity/shop_chats.py)."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def get(self, request: Request) -> Response:
+        return Response({"chats": shop_chats.every_chat()})
+
+
+class ShopChat(APIView):
+    """GET /api/activity/chats/<id>/: all that was written in one of them. A chat of staff's own is
+    not found."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def get(self, request: Request, session_id: uuid.UUID) -> Response:
+        written = shop_chats.one_chat(session_id)
+        if written is None:
+            raise Http404
+        return Response({"messages": written})
+
+
+class OwnAccount(APIView):
+    """POST /api/activity/accounts/<id>/own/ {"own": true|false}: This account is mine, or not any
+    more: it moves that account under Yours on In the app and its chats on the Chats tab, and
+    changes nothing else."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def post(self, request: Request, user_id: int) -> Response:
+        account = get_object_or_404(timeline.shops(), pk=user_id)
+        own = request.data.get("own") if isinstance(request.data, dict) else None
+        if not isinstance(own, bool):
+            raise ValidationError({"own": "Give true or false."})
+        shop_chats.mark_own(account, own)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class Mine(APIView):

@@ -3,6 +3,9 @@ import { ApiError } from "./api";
 import { activityLinks, type ActivityLinks } from "./activityApi";
 import { ACTIVITY_REFRESH_MS, When } from "./activityParts";
 import { CloseIcon } from "./icons";
+import { InTheAppTab } from "./InTheApp";
+import { SentDaysTab } from "./SentDays";
+import { ShopChatsTab } from "./ShopChats";
 import { ShopsTab } from "./Shops";
 
 /** Where Activity opens: an address gives `/activity`, or `/activity/<user id>` on that person's
@@ -13,6 +16,10 @@ export type ActivityLink = {
   tab?: Tab;
   /** The key of the open shop; without it, the shop the account is. */
   shop?: string | null;
+  /** The day the open shop was picked on, on By day: "2026-12-30". */
+  day?: string;
+  /** The chat whose messages are open on Chats. */
+  chat?: string;
 };
 
 export function activityInPath(): ActivityLink | null {
@@ -20,15 +27,18 @@ export function activityInPath(): ActivityLink | null {
   return found ? { person: found[1] ? Number(found[1]) : null } : null;
 }
 
-type Tab = "shops" | "links";
+type Tab = "app" | "shops" | "days" | "chats" | "links";
 
 const TABS: [Tab, string][] = [
+  ["app", "In the app"],
   ["shops", "Shops"],
+  ["days", "By day"],
+  ["chats", "Chats"],
   ["links", "Sign-up links"],
 ];
 
-/** Staff only (spec #1766): every shop with what it did with the videos it was sent and in the
- * app, and the sign-up links. */
+/** Staff only (spec #1766): the shops with an account and when each last came, every shop with
+ * what it did with the videos it was sent and in the app, the videos by the day they were sent, the chats of the shops, and the sign-up links. */
 export function ActivityDialog({
   start,
   onClose,
@@ -41,7 +51,9 @@ export function ActivityDialog({
   onOpenChat: (sessionId: string, at: ActivityLink) => void;
   onToSend: () => void;
 }) {
-  const [tab, setTab] = useState<Tab>(start.tab ?? "shops");
+  // An address that names an account opens it on Shops.
+  const first = start.tab ?? (start.person === null ? "app" : "shops");
+  const [tab, setTab] = useState<Tab>(first);
 
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
@@ -52,6 +64,14 @@ export function ActivityDialog({
     onClose();
     onOpenChat(sessionId, at);
   }
+
+  function toSend() {
+    onClose();
+    onToSend();
+  }
+
+  // Only the tab Activity opens on opens on a shop.
+  const startOf = (one: Tab): ActivityLink => (first === one ? start : { person: null });
 
   return (
     <div className="dialog-backdrop" onMouseDown={onClose}>
@@ -93,15 +113,14 @@ export function ActivityDialog({
             </button>
           ))}
         </div>
-        {tab === "shops" ? (
-          <ShopsTab
-            start={start}
-            onOpenChat={openChat}
-            onToSend={() => {
-              onClose();
-              onToSend();
-            }}
-          />
+        {tab === "app" ? (
+          <InTheAppTab start={startOf("app")} onOpenChat={openChat} onToSend={toSend} />
+        ) : tab === "shops" ? (
+          <ShopsTab start={startOf("shops")} onOpenChat={openChat} onToSend={toSend} />
+        ) : tab === "days" ? (
+          <SentDaysTab start={startOf("days")} onOpenChat={openChat} onToSend={toSend} />
+        ) : tab === "chats" ? (
+          <ShopChatsTab start={start} onOpenChat={openChat} />
         ) : (
           <LinksTab />
         )}

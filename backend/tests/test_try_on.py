@@ -1,5 +1,5 @@
-"""The try-on ad for clothes: told only when the page sells clothes, marked on the card,
-planned at the go in place of a story (spec #2148)."""
+"""Clothes on the Ideas card: the clothes ad is told only when the page sells clothes (spec
+#2160), and a try-on in an older chat keeps its mark and its own go (spec #2148)."""
 
 from copy import deepcopy
 from typing import Any
@@ -11,9 +11,15 @@ from agents import plan_card, producer_tips, try_on
 from agents.models import ToolCall
 from gateway.models import ModelCall
 from gateway.types import ToolUse
-from jobs import page_text
+from jobs import clothes_ad, page_text
 from jobs.models import Job, PlanCard
-from jobs.picture_rules import BEFORE_IDEAS, CLOTHES_BEFORE_IDEAS, split_picture_answer
+from jobs.picture_rules import (
+    BEFORE_IDEAS,
+    CLOTHES_BEFORE_IDEAS,
+    DEC29_CLOTHES_BEFORE_IDEAS,
+    OLD_CLOTHES_BEFORE_IDEAS,
+    split_picture_answer,
+)
 from jobs.try_on_notes import TRY_ON_PICK_PICTURES_NOTE, TRY_ON_PLAN_NOTE
 
 from .test_plan_card import CARD
@@ -55,7 +61,7 @@ def test_a_page_answer_without_the_clothes_box_means_no() -> None:
     ],
     ids=["no page", "an older answer", "not clothes", "clothes", "the latest page", "it failed"],
 )
-def test_only_a_chat_whose_latest_page_sells_clothes_gets_the_try_on_note(
+def test_only_a_chat_whose_latest_page_sells_clothes_gets_the_clothes_ad_note(
     ad: Job,  # noqa: F811
     pages: list[dict[str, bool]],
     clothes: bool,
@@ -71,7 +77,13 @@ def test_only_a_chat_whose_latest_page_sells_clothes_gets_the_try_on_note(
 
 
 @pytest.mark.django_db
-def test_a_summary_that_cut_the_page_away_gives_the_try_on_note_again(ad: Job) -> None:  # noqa: F811
+@pytest.mark.parametrize(
+    "told", [CLOTHES_BEFORE_IDEAS, DEC29_CLOTHES_BEFORE_IDEAS, OLD_CLOTHES_BEFORE_IDEAS]
+)
+def test_a_summary_that_cut_the_page_away_gives_the_clothes_ad_note(
+    ad: Job,  # noqa: F811
+    told: str,
+) -> None:
     _page_read(ad, clothes_worn=True)
     session = ad.session
     assert session is not None
@@ -83,7 +95,7 @@ def test_a_summary_that_cut_the_page_away_gives_the_try_on_note_again(ad: Job) -
         arguments={},
         finished_at=timezone.now(),
         tip_files=list(producer_tips.PAGE),
-        result=f"Read the page.\n\n{CLOTHES_BEFORE_IDEAS}",
+        result=f"Read the page.\n\n{told}",
     )
 
     _, _, cut_away = producer_tips.for_summary(session, [])
@@ -93,29 +105,55 @@ def test_a_summary_that_cut_the_page_away_gives_the_try_on_note_again(ad: Job) -
     assert (cut_away, in_view) == (CLOTHES_BEFORE_IDEAS, "")
 
 
-def test_the_clothes_closing_is_split_from_the_page_answer() -> None:
-    assert split_picture_answer(f"Page and advice.\n\n{CLOTHES_BEFORE_IDEAS}") == (
-        "Page and advice.",
-        CLOTHES_BEFORE_IDEAS,
+@pytest.mark.django_db
+@pytest.mark.parametrize("longer", [False, True], ids=["an older card", "a new card"])
+def test_a_card_made_before_the_longer_shots_gets_its_own_note_after_a_summary(
+    ad: Job,  # noqa: F811
+    longer: bool,
+) -> None:
+    _page_read(ad, clothes_worn=True)
+    card = deepcopy(CARD)
+    card["ideas"][0]["kind"] = "Clothes ad"
+    _shown(ad, card)
+    saved = PlanCard.objects.get()
+    if not longer:
+        del saved.card["questions"][0]["choices"][0][clothes_ad.LONGER_SHOTS]
+        saved.save(update_fields=["card"])
+    assert ad.session is not None
+
+    assert producer_tips._before_ideas(ad.session) == (
+        CLOTHES_BEFORE_IDEAS if longer else DEC29_CLOTHES_BEFORE_IDEAS
     )
+
+
+@pytest.mark.parametrize(
+    "closing", [CLOTHES_BEFORE_IDEAS, DEC29_CLOTHES_BEFORE_IDEAS, OLD_CLOTHES_BEFORE_IDEAS]
+)
+def test_a_clothes_closing_new_or_saved_is_split_from_the_page_answer(closing: str) -> None:
+    assert split_picture_answer(f"Page and advice.\n\n{closing}") == ("Page and advice.", closing)
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("kind", "clothes", "marked"),
+    ("kind", "clothes", "shape"),
     [
-        ("Try-on", True, True),
-        ("try on", True, True),
-        ("TRY-ON: the pocket", True, True),
-        ("Try-on", False, False),
-        ("Product hero", True, False),
+        ("Try-on", True, "try-on"),
+        ("try on", True, "try-on"),
+        ("TRY-ON: the pocket", True, "try-on"),
+        ("Try-on", False, "product shots"),
+        ("Clothes ad", True, "clothes-ad"),
+        ("clothes-ad", True, "clothes-ad"),
+        ("CLOTHES AD: out the door", True, "clothes-ad"),
+        ("Clothes ad (short shots)", True, "clothes-ad"),
+        ("Clothes ad", False, "product shots"),
+        ("Product hero", True, "product shots"),
     ],
 )
-def test_the_first_card_marks_a_try_on_idea_only_for_clothes(
+def test_the_first_card_marks_the_clothes_ad_and_a_try_on_only_for_clothes(
     ad: Job,  # noqa: F811
     kind: str,
     clothes: bool,
-    marked: bool,
+    shape: str,
 ) -> None:
     _page_read(ad, clothes_worn=clothes)
     card = deepcopy(CARD)
@@ -124,17 +162,24 @@ def test_the_first_card_marks_a_try_on_idea_only_for_clothes(
     _shown(ad, card)
 
     idea = _saved(ad)["questions"][0]["choices"][0]
-    assert idea["story_shape"] == ("try-on" if marked else "product shots")
+    assert idea["story_shape"] == shape
+    assert clothes_ad.has_longer_shots(idea) is (shape == "clothes-ad")
 
 
-REWRITE = {**CARD["ideas"][1], "kind": "Try-on", "replaces": 2}
+REWRITE = {**CARD["ideas"][1], "replaces": 2}
+KINDS = pytest.mark.parametrize(
+    ("kind", "shape"), [("Try-on", "try-on"), ("Clothes ad", "clothes-ad")]
+)
 
 
 @pytest.mark.django_db
+@KINDS
 @pytest.mark.parametrize("answer", [None, {"plan": 0}], ids=["open card", "answered card"])
-def test_a_changed_idea_is_marked_as_a_try_on(
+def test_a_changed_idea_is_marked_as_its_kind(
     ad: Job,  # noqa: F811
     answer: dict[str, int] | None,
+    kind: str,
+    shape: str,
 ) -> None:
     _page_read(ad, clothes_worn=True)
     _shown(ad, deepcopy(CARD))
@@ -142,7 +187,7 @@ def test_a_changed_idea_is_marked_as_a_try_on(
     if answer is not None:
         card.answer, card.answered_at = answer, timezone.now()
         card.save(update_fields=["answer", "answered_at"])
-    arguments = {"ideas": [REWRITE], "ideas_pick": None, "pick_why": ""}
+    arguments = {"ideas": [{**REWRITE, "kind": kind}], "ideas_pick": None, "pick_why": ""}
     assert ad.session is not None
     call = ToolCall.objects.create(
         session=ad.session,
@@ -155,20 +200,79 @@ def test_a_changed_idea_is_marked_as_a_try_on(
     plan_card.ChangeIdeas.model_validate(arguments).run(call)
 
     choices = PlanCard.objects.exclude(pk=card.pk).get().card["questions"][0]["choices"]
-    assert [idea.get("story_shape") for idea in choices if idea["kind"] == "Try-on"] == ["try-on"]
+    assert [idea.get("story_shape") for idea in choices if idea["kind"] == kind] == [shape]
 
 
 @pytest.mark.django_db
-def test_an_idea_changed_as_the_owner_takes_it_is_marked_as_a_try_on(ad: Job) -> None:  # noqa: F811
+@KINDS
+def test_an_idea_changed_as_the_owner_takes_it_is_marked_as_its_kind(
+    ad: Job,  # noqa: F811
+    kind: str,
+    shape: str,
+) -> None:
     _page_read(ad, clothes_worn=True)
     _shown(ad, deepcopy(CARD))
     take = plan_card.TakeOwnersIdea.model_validate(
-        {"idea": None, "idea_number": 2, "option_named": "", "changed_ideas": [REWRITE]}
+        {
+            "idea": None,
+            "idea_number": 2,
+            "option_named": "",
+            "changed_ideas": [{**REWRITE, "kind": kind}],
+        }
     )
 
     kept, _ = take._changed_ideas(PlanCard.objects.get(), [], job=ad)
 
-    assert kept["1"]["story_shape"] == "try-on"
+    assert kept["1"]["story_shape"] == shape
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("longer", [False, True], ids=["an older idea", "a new idea"])
+def test_a_clothes_ad_changed_as_the_owner_takes_it_keeps_the_words_of_its_card(
+    ad: Job,  # noqa: F811
+    longer: bool,
+) -> None:
+    _page_read(ad, clothes_worn=True)
+    card = deepcopy(CARD)
+    card["ideas"][1]["kind"] = "Clothes ad"
+    _shown(ad, card)
+    saved = PlanCard.objects.get()
+    if not longer:
+        del saved.card["questions"][0]["choices"][1][clothes_ad.LONGER_SHOTS]
+        saved.save(update_fields=["card"])
+    take = plan_card.TakeOwnersIdea.model_validate(
+        {
+            "idea": None,
+            "idea_number": 2,
+            "option_named": "",
+            "changed_ideas": [{**REWRITE, "kind": "Clothes ad"}],
+        }
+    )
+
+    kept, _ = take._changed_ideas(saved, [], job=ad)
+
+    assert clothes_ad.is_clothes_ad(kept["1"])
+    assert clothes_ad.has_longer_shots(kept["1"]) is longer
+
+
+@pytest.mark.parametrize(
+    ("plan", "a_clothes_ad", "a_try_on"),
+    [
+        (None, False, False),
+        ({}, False, False),
+        ({"idea": None}, False, False),
+        ({"idea": STORY}, False, False),
+        # Saved before the clothes ad: it stays a try-on.
+        ({"idea": TRY_ON}, False, True),
+        ({"idea": {"kind": "Clothes ad", "story_shape": "clothes-ad"}}, True, False),
+    ],
+    ids=["no plan", "an empty plan", "no idea", "a story", "a try-on", "the clothes ad"],
+)
+def test_only_an_ad_made_from_a_clothes_ad_idea_is_a_clothes_ad(
+    plan: dict[str, Any] | None, a_clothes_ad: bool, a_try_on: bool
+) -> None:
+    assert clothes_ad.makes_clothes_ad(Job(chosen_plan=plan)) is a_clothes_ad
+    assert try_on.is_try_on((plan or {}).get("idea")) is a_try_on
 
 
 def _idea(**boxes: Any) -> dict[str, Any]:

@@ -18,7 +18,9 @@ import {
   pauseSession,
   startSession,
   type Attachment,
+  openOtherProduct,
   type Message,
+  type OtherProduct,
   type CardState,
   type PlanCard,
   type PlanCardAnswer,
@@ -27,13 +29,13 @@ import {
   type SendAs,
   type Sent,
   type StepLine,
+  type AdOnScreen,
   type AdsWait,
   type ShopOffer,
   type StaffStatus,
-  type DevNoteSpot,
 } from "./api";
 import { AdsPanel, type EarlierAsk, type PanelAd, type PanelJump } from "./AdsPanel";
-import { useChatDevNotes } from "./DevNotes";
+import { useChatDevNote } from "./DevNotes";
 import { LatestVersionsBox, ideaTitles } from "./FinishedAd";
 import { OtherIdeas, changeIdeaText, ideasLeft, makeIdeaText, type IdeaAsks } from "./PlanCard";
 import { latestVersions, onlyInBox } from "./latestVersions";
@@ -57,6 +59,7 @@ import { NoticeRow, TriesView, groupNotices, joinStarts } from "./ChatNotices";
 import { Composer } from "./Composer";
 import { AskForMoreAds, LimitStop, OpenOfferPage } from "./FreeAdsStop";
 import { goTo } from "./goTo";
+import { OpenOtherProduct } from "./OtherProductCard";
 import { PictureProgressFrames } from "./PictureProgress";
 import { initialPictureActivity, updatePictureActivity } from "./pictureProgress";
 import { RepliesProvider } from "./Passages";
@@ -111,11 +114,12 @@ export function Chat({
   onStaffStatusesChanged,
   onToSend,
   onOpenChat,
+  onNewChat,
   onActivity,
   back,
   startWith = "",
   onTyped,
-  spot = null,
+  openAt = null,
 }: {
   sessionId: string | null;
   title: string | null;
@@ -138,8 +142,8 @@ export function Chat({
   onFinishedAdShown?: (sessionId: string) => void;
   /** For a copy just made, the name of the session it was copied from. */
   copiedFrom?: string | null;
-  /** Staff only: a dev-note link opened this chat at one spot of an ad (spec #1974). */
-  spot?: DevNoteSpot | null;
+  /** Staff only: a dev-note link opened this chat at one ad and version (spec #1974). */
+  openAt?: AdOnScreen | null;
   /** Staff reading a shop's chat: only its owner can ask for more ads, so no Ask button. */
   someoneElses?: boolean;
   /** The shop owner just came back to this chat, or to the new-chat page, from Stripe's
@@ -163,6 +167,8 @@ export function Chat({
   /** Staff only: opens To send. */
   onToSend?: () => void;
   onOpenChat?: (sessionId: string) => void;
+  /** Goes to a chat the app opened for another product, which the chat list may not have yet. */
+  onNewChat?: (sessionId: string) => void;
   /** Staff only: opens Activity on a shop's account. */
   onActivity?: (person: number) => void;
   /** Staff only: the way back to the page this chat was opened from. */
@@ -196,8 +202,8 @@ export function Chat({
   const shop = useChatShop(notesShown ? sessionId : null, fixStatuses.length > 0);
   const [notesOpen, setNotesOpen] = useState(() => notesOpenAtFirst() && !screenIs(NARROW));
   const note = useStaffNote(notesShown ? sessionId : null);
-  // Staff's dev notes on this chat's ads (spec #1974), and the spot a link opened.
-  const devNotes = useChatDevNotes(notesShown ? sessionId : null);
+  // Staff's dev note on this chat's ads (spec #1974).
+  const devNote = useChatDevNote(notesShown ? sessionId : null);
   // Zooming in can leave room for the chat alone: a panel open beside it is put away, not laid
   // over it, and comes back when there is room again. A touch screen gets here by being turned,
   // so its open panel stays in front of the owner.
@@ -328,30 +334,13 @@ export function Chat({
     setPutAway((away) => ({ ...away, notes: true }));
   }
 
-  /** A dev-note link's spot: the ad's tab, its video of that version playing from the
-   * scene, and the scene's card open. A version or scene gone still opens the ad. */
-  function openSpot(shown: Message[], { ad, version, scene }: DevNoteSpot) {
-    const request = ++requests.current;
-    let current: number | null = version === null ? scene : null;
-    if (version !== null && scene !== null) {
-      const video = shown
-        .flatMap((message) =>
-          message.attachments.filter(
-            (attachment) =>
-              isFinishedAd(message, attachment) &&
-              attachmentAd(message, attachment) === ad &&
-              attachment.ad_version === version,
-          ),
-        )
-        .at(-1);
-      const time = video?.scene_times?.find((one) => one.scene === scene);
-      current = time ? (time.current_scene === undefined ? time.scene : time.current_scene) : null;
-    }
+  /** A dev-note link: the ad's tab, on its video of that version. A version gone still opens
+   * the ad. */
+  function openAdAt({ ad, version }: AdOnScreen) {
     setChosenAd(ad);
     setAdsOpen(true);
     makeWayForAds();
-    setPanelJump({ ad, version, scene, request });
-    if (current !== null) setSceneAsk({ ad, scene: current, clip: null, request });
+    setPanelJump({ ad, version, request: ++requests.current });
   }
 
   /** Where only one right panel fits, opening one shuts the other. */
@@ -372,6 +361,15 @@ export function Chat({
    * later, a finished ad opens the panel unless the owner closed it, and a note the app
    * suggests or tries it shows open the panel on their scene. */
   const arrived = useEffectEvent((fresh: Message[], opening: boolean) => {
+    // The app opened a chat for another product while its owner was here: they go with it. The
+    // first, when it opened several.
+    const moved = fresh.find(
+      (message) => message.role === "notice" && message.other_product?.opened,
+    )?.other_product?.opened;
+    if (moved && !opening && !someoneElses && onNewChat) {
+      onNewChat(moved);
+      return;
+    }
     const finished = fresh.flatMap((message) =>
       message.attachments
         .filter((attachment) => isFinishedAd(message, attachment))
@@ -394,8 +392,8 @@ export function Chat({
       document.visibilityState === "hidden"
     )
       onAdsReady?.(sessionId, finished);
-    if (opening && staff && spot !== null) {
-      openSpot(fresh, spot);
+    if (opening && staff && openAt !== null) {
+      openAdAt(openAt);
       return;
     }
     if (opening) {
@@ -527,6 +525,11 @@ export function Chat({
       pollNow.current = () => {};
     };
   }, [sessionId]);
+
+  async function goToOther(product: OtherProduct) {
+    if (sessionId === null) return;
+    onNewChat?.(product.opened ?? (await openOtherProduct(sessionId, product.id)));
+  }
 
   /** The owner answered: the chat no longer waits on them. */
   function ownerSent() {
@@ -1115,6 +1118,7 @@ export function Chat({
         freeAds={freeAds}
         ideasLeft={message.plan_card?.id === leftIdeas?.card.id ? leftIdeas : null}
         ideaAsks={ideaAsks}
+        showTime={staff}
       />
     );
   };
@@ -1382,7 +1386,7 @@ export function Chat({
             onMarkFix={openMarkFix}
             postQuestion={postQuestion}
             fixPointer={fixPointer}
-            devNotes={devNotes}
+            devNote={devNote}
             jump={panelJump}
           />
         )}
@@ -1395,17 +1399,19 @@ export function Chat({
   return (
     <AskForMoreAds.Provider value={sessionId && !someoneElses ? askMoreAds : null}>
       <OpenOfferPage.Provider value={sessionId && !someoneElses ? openOfferPage : null}>
-        <RepliesProvider messages={messages}>
-          {chat}
-          {markFix && (
-            <MarkFixPanel
-              source={markFix.source}
-              trigger={markFix.trigger}
-              onClose={() => setMarkFix(null)}
-              onSend={(fixes, photos, photoFixes) => send("", photos, { fixes, photoFixes })}
-            />
-          )}
-        </RepliesProvider>
+        <OpenOtherProduct.Provider value={sessionId && onNewChat ? goToOther : null}>
+          <RepliesProvider messages={messages}>
+            {chat}
+            {markFix && (
+              <MarkFixPanel
+                source={markFix.source}
+                trigger={markFix.trigger}
+                onClose={() => setMarkFix(null)}
+                onSend={(fixes, photos, photoFixes) => send("", photos, { fixes, photoFixes })}
+              />
+            )}
+          </RepliesProvider>
+        </OpenOtherProduct.Provider>
       </OpenOfferPage.Provider>
     </AskForMoreAds.Provider>
   );

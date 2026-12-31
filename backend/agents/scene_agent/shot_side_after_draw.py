@@ -8,7 +8,7 @@ from typing import Any, cast, get_args
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 from pydantic import BaseModel, Field
 
 from chat.models import Message
@@ -172,7 +172,7 @@ def check(
     if receipt is None and not settings.SIDE_CHECK_AFTER_DRAW:
         return None
     redrawing = calls.filter(REDRAW_REQUEST, purpose=purpose)
-    previous = redrawing.first()
+    previous = _redrawn(redrawing)
     if receipt is not None and isinstance(saved := (receipt.output or {}).get(CHECKPOINT), dict):
         record = Record.model_validate(saved)
         return _result(key, prompt, photos, record, previous)
@@ -217,7 +217,7 @@ def check(
                 _redraw(
                     step, prompt, files, photos, purpose, group, answer.side, drawing_source, record
                 )
-                previous = redrawing.first()
+                previous = _redrawn(redrawing)
             elif previous is None:
                 record.reason = "disabled before redraw"
             if previous is not None:
@@ -285,6 +285,12 @@ def _redraw(
     except Exception as error:
         logger.warning("Scene step %s: side redraw failed: %s", step.pk, error)
         record.reason = type(error).__name__
+
+
+def _redrawn(calls: QuerySet[ModelCall]) -> ModelCall | None:
+    """The redraw's call that made it, or else its last: a picture model that failed passes the
+    picture to the next, so one redraw can have several calls."""
+    return calls.filter(outcome=ModelCall.Outcome.SUCCEEDED).last() or calls.last()
 
 
 def _why(receipt: ModelCall) -> str:

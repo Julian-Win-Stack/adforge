@@ -98,13 +98,22 @@ def _one(
             else round(sum((end - start).total_seconds() for start, end in on_screen))
         ),
         "active_seconds": round(sum(one.active_seconds for one in visits)) if says else None,
-        "devices": list(dict.fromkeys(f"{one.device}, {one.browser}" for one in visits)),
+        "devices": devices(visits),
         "counts": {group: counts[group] for group in GROUPS},
-        "sentence": _sentence([line for line in lines if line.by == "owner"], lines),
+        "sentence": sentence([line for line in lines if line.by == "owner"], lines),
         "recordings": [{"page": page, "at": at} for page, at in recordings.items()],
-        "by_staff": bool(visits) and all(one.by_staff for one in visits),
+        "by_staff": by_staff(visits),
         "live": live,
     }
+
+
+def devices(visits: list[Visit]) -> list[str]:
+    return list(dict.fromkeys(f"{one.device}, {one.browser}" for one in visits))
+
+
+def by_staff(visits: list[Visit]) -> bool:
+    """Whether staff probably did all of it."""
+    return bool(visits) and all(one.by_staff for one in visits)
 
 
 # What a sitting is told by, in the order they are said: kinds, and the words for one and more.
@@ -125,8 +134,20 @@ _SAID_LAST: tuple[tuple[tuple[str, ...], str, str], ...] = (
 )
 
 
-def _sentence(own: list[Line], lines: list[Line]) -> str:
+def sentence(own: list[Line], lines: list[Line]) -> str:
     """What happened in a sitting, the telling things first."""
+    said = did(own)
+    if not said:
+        pressed = sum(line.count or 1 for line in own if line.group == "presses")
+        presses = "1 press" if pressed == 1 else f"{pressed} presses"
+        said = [f"looked around, {presses}" if pressed else "only looked"]
+    if problems := sum(line.warn for line in lines):
+        said.append(words.count(problems, "problem"))
+    return words.capital(", ".join(said))
+
+
+def did(own: list[Line]) -> list[str]:
+    """The telling things a person did, a few words each. Presses and looks are none."""
     kinds = Counter(line.kind for line in own)
     files: dict[str, Counter[str]] = {"played": Counter(), "tried": Counter(), "took": Counter()}
     clips = set()
@@ -149,14 +170,11 @@ def _sentence(own: list[Line], lines: list[Line]) -> str:
         if name not in files["played"]
     ]
     said += [f"downloaded {name}{_more(many)}" for name, many in files["took"].items()]
-    said += _counted(kinds, _SAID_LAST)
-    if not said:
-        pressed = sum(line.count or 1 for line in own if line.group == "presses")
-        presses = "1 press" if pressed == 1 else f"{pressed} presses"
-        said = [f"looked around, {presses}" if pressed else "only looked"]
-    if problems := sum(line.warn for line in lines):
-        said.append(words.count(problems, "problem"))
-    return words.capital(", ".join(said))
+    if saves := sum(words.tried_to_save(line.kind, line.details) for line in own):
+        said.append(
+            f"tried to save the video{f' {words.times(saves)}' if saves > 1 else ''} (blocked)"
+        )
+    return said + _counted(kinds, _SAID_LAST)
 
 
 def _played(plays: Counter[str], clips: set[str]) -> list[str]:

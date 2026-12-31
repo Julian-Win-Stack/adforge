@@ -31,7 +31,7 @@ from gateway.types import Happened, Said, StepFinished, ToolUse
 from jobs import ad_words, library_items, product_card, product_look, product_options, tiny_product
 from jobs.models import Job, Product
 
-from . import dropped_ads, free_ads
+from . import beat_note, dropped_ads, free_ads
 from .models import SystemNote
 
 # How a changed fact begins, so the Producer reads the earlier note as replaced.
@@ -85,6 +85,7 @@ def tell_changes(session: Session, conversation: Sequence[Happened], read_up_to:
                 session=session, kind=SystemNote.Kind.CHANGING_FACT, text=note[0], fact=note[1]
             )
             added = True
+    added = beat_note.tell(session, shown) or added
     added = _tell_more_ads(session, shown) or added
     added = _tell_unsaid_chat_pictures(session, shown, read_up_to) or added
     return tell_the_ads_once_after_the_status_note(session, read_up_to, notes.values()) or added

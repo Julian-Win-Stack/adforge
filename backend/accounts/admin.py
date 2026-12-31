@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.http import HttpRequest
 
-from .models import AdAllowance, Card, CardPage, MoreAdsAsk, OfferSettings, TermsVersion
+from .models import AdAllowance, Card, CardPage, MoreAdsAsk, OfferSettings, ShopPrice, TermsVersion
 
 
 @admin.register(AdAllowance)
@@ -11,6 +11,23 @@ class AdAllowanceAdmin(admin.ModelAdmin[AdAllowance]):
     list_display = ["user", "free_ads"]
     search_fields = ["user__email", "user__username"]
     raw_id_fields = ["user"]
+
+
+@admin.register(ShopPrice)
+class ShopPriceAdmin(admin.ModelAdmin[ShopPrice]):
+    """Shops with a price of their own. Read only: staff set it on People, which also moves the
+    shop's saved card."""
+
+    list_display = ["user", "price", "set_at", "set_by"]
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return False
+
+    def has_change_permission(self, request: HttpRequest, obj: ShopPrice | None = None) -> bool:
+        return False
+
+    def has_delete_permission(self, request: HttpRequest, obj: ShopPrice | None = None) -> bool:
+        return False
 
 
 @admin.register(MoreAdsAsk)

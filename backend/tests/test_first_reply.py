@@ -240,8 +240,8 @@ def test_early_reply_is_visible_before_the_screenshot_and_the_owner_can_answer_i
             assert producer_turns() == 0
             assert api.post(url, {"text": owner_answer}, format="json").status_code == 201
             release_marked.set()
+            # The answer is read at once, whether or not the page's photos are picked by then.
             assert producer_started.wait(15)
-            assert picker_started.is_set()
             assert json.loads(api.get(url).headers["X-Step-Line"]) == "Writing the ideas"
             assert api.post(url, {"text": late_answer}, format="json").status_code == 201
         finally:

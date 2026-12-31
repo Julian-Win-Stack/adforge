@@ -1,5 +1,8 @@
 # One automatic email only, and code decides if it goes
 
+> Since Dec 30, 2026 a silent shop also gets one follow-up by itself:
+> [ADR 0070](0070-a-silent-shop-gets-one-follow-up-by-itself.md). The rest holds.
+
 Approved by Julian on Dec 22, 2026. [Spec #2012](https://github.com/Julian-Win-Stack/adforge/issues/2012) · [ticket #2019](https://github.com/Julian-Win-Stack/adforge/issues/2019)
 
 ## What we saw

@@ -1059,6 +1059,14 @@ button:disabled {
   align-items: flex-start;
 }
 
+/* When a message was sent, to the second. Only staff see it. */
+.message-time {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+  font-variant-numeric: tabular-nums;
+}
+
 /* An owner's message the Producer has not read yet: the same bubble, dimmed, with no word
    beside it. Read, it brightens with a short fade. */
 .message-waiting > .bubble,
@@ -8119,6 +8127,72 @@ button.watch-question-choice:hover:not(:disabled) {
   font-size: var(--font-size-13);
 }
 
+/* Another product asked about in a chat: its photo, its name and the one button that starts its
+   ad in a chat of its own. Under the app's own line it is only a button. */
+.other-product {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 100%;
+  margin-top: 8px;
+}
+
+.other-product-shown {
+  align-self: flex-start;
+  width: min(440px, 100%);
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+}
+
+.other-product-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 100%;
+}
+
+.other-product-shown .other-product-row {
+  width: 100%;
+}
+
+.other-product img {
+  flex: none;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-6);
+  object-fit: cover;
+}
+
+.other-product-name {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  font-size: var(--font-size-14);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.other-product-name:hover {
+  text-decoration: underline;
+}
+
+.other-product .text-button {
+  flex: none;
+  padding: 8px 14px;
+}
+
+.other-product-open {
+  background: var(--surface-2);
+}
+
+.other-product-help {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+}
+
 /* Staff's People list: one row per account, those that asked for more ads first. */
 .people-dialog {
   width: min(560px, 100%);
@@ -8234,7 +8308,12 @@ button.watch-question-choice:hover:not(:disabled) {
 }
 
 .activity-tabs {
+  flex-wrap: wrap;
   margin-bottom: 10px;
+}
+
+.activity-tab {
+  white-space: nowrap;
 }
 
 .activity-tab,
@@ -9384,6 +9463,450 @@ ol.shops-tiles li + li::before {
   margin-top: 16px;
 }
 
+/* Activity's By day: a card per day videos were sent, with the day in numbers and its shops. */
+.days-lead,
+.days-sentence {
+  margin: 0 0 12px;
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+}
+
+.days-lead strong,
+.days-sentence strong,
+.days-row .shops-quiet strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.days-day {
+  margin-bottom: 10px;
+  padding: 0 14px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+  background: var(--surface);
+}
+
+.days-day h3,
+.days-day ul,
+.days-day p {
+  margin: 0;
+}
+
+.days-day ul {
+  padding: 0;
+  list-style: none;
+}
+
+.days-day h4 {
+  margin: 18px 0 4px;
+  color: var(--text-2);
+  font-size: var(--font-size-12);
+  font-weight: 600;
+}
+
+.days-head {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  width: 100%;
+  min-height: 44px;
+  padding: 12px 0 8px;
+  color: var(--text);
+  font-size: var(--font-size-15);
+  font-weight: 700;
+  text-align: left;
+}
+
+.days-caret {
+  width: 10px;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+}
+
+.days-many {
+  margin-left: auto;
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+  font-weight: 400;
+}
+
+.days-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.days-counts li {
+  padding: 5px 9px;
+  border-radius: var(--radius-8);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--font-size-12);
+  white-space: nowrap;
+}
+
+.days-counts strong {
+  margin-right: 2px;
+  color: var(--text);
+  font-size: var(--font-size-14);
+}
+
+.days-counts [data-zero],
+.days-counts [data-zero] strong,
+.days-sentence [data-zero],
+.days-sentence [data-zero] strong {
+  color: var(--text-3);
+}
+
+.days-sentence {
+  display: none;
+}
+
+.days-day .days-note,
+.days-no-email {
+  margin-top: 6px;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+}
+
+.days-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+
+.days-row[data-quiet] {
+  padding: 7px 0;
+}
+
+.days-row[data-picked] {
+  margin-inline: -8px;
+  padding-inline: 8px;
+  border-radius: var(--radius-8);
+  background: var(--surface-2);
+}
+
+.days-top {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  align-items: baseline;
+}
+
+.days-row[data-quiet] .activity-shop-name {
+  color: var(--text-2);
+  font-size: var(--font-size-14);
+}
+
+.days-row[data-quiet] .shops-quiet {
+  font-size: var(--font-size-12);
+}
+
+.days-chip {
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--tone-soft);
+  color: var(--tone);
+  font-size: var(--font-size-12);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.days-sent {
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+}
+
+.days-did {
+  color: var(--text);
+  font-size: var(--font-size-14);
+  overflow-wrap: anywhere;
+}
+
+.days-did [data-warn] {
+  color: var(--warn);
+}
+
+.days-links .activity-thread {
+  font-size: var(--font-size-12);
+}
+
+.days-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 4px;
+}
+
+.days-more {
+  margin-top: 8px;
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--font-size-12);
+  font-weight: 600;
+}
+
+.days-more:hover {
+  background: var(--surface-3);
+}
+
+.days-no-email {
+  margin: 12px 0 4px;
+}
+
+.days-no-email p {
+  margin: 0;
+}
+
+.days-no-email .activity-thread {
+  font-size: inherit;
+}
+
+.days-no-email ul {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  line-height: 1.7;
+}
+
+.days-no-email strong {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+@container shops (max-width: 520px) {
+  .days-counts:not([data-open]) {
+    display: none;
+  }
+
+  .days-day .days-sentence {
+    display: block;
+  }
+}
+
+/* Activity's In the app: a row per shop with an account, in three parts that stack where the
+   list is narrow. */
+.came-heads {
+  display: none;
+}
+
+.came-list,
+.came-lines,
+.came-fold ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.came-list,
+.came-fold {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.came-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px 20px;
+  padding: 12px 14px;
+}
+
+.came-row + .came-row,
+.came-small {
+  border-top: 1px solid var(--border);
+}
+
+.came-row:hover,
+.came-row[data-picked],
+.came-small:has(.came-press):hover,
+.came-small[data-picked] {
+  background: var(--surface-2);
+}
+
+.came-press {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+/* The whole row opens the shop. */
+.came-press::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.came-who {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.came-quiet,
+.came-note {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+  overflow-wrap: anywhere;
+}
+
+.came-note {
+  margin: 12px 0 4px;
+}
+
+.came-far {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  align-items: baseline;
+  margin: 0;
+  font-size: var(--font-size-13);
+}
+
+.came-count {
+  color: var(--text-2);
+}
+
+.came-count strong {
+  color: var(--text);
+  font-size: var(--font-size-15);
+}
+
+.came-count[data-zero],
+.came-count[data-zero] strong {
+  color: var(--text-3);
+}
+
+.came-step {
+  font-weight: 600;
+}
+
+.came-step[data-money] {
+  color: var(--accent-text);
+}
+
+.came-did {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.came-day {
+  font-size: var(--font-size-13);
+  font-weight: 700;
+}
+
+.came-line {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 0 8px;
+  padding: 1px 0;
+  font-size: var(--font-size-13);
+}
+
+.came-at {
+  font-variant-numeric: tabular-nums;
+}
+
+.came-tag {
+  color: var(--tone, var(--text-3));
+}
+
+.came-words {
+  grid-column: 2;
+  overflow-wrap: anywhere;
+}
+
+.came-line[data-kind="video"] .came-words {
+  color: var(--text-2);
+}
+
+.came-did .shops-warn {
+  font-size: var(--font-size-12);
+}
+
+.came-fold {
+  margin-top: 10px;
+}
+
+.came-fold-head {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 14px;
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.came-fold-head strong {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.came-small {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0 20px;
+  align-items: baseline;
+  padding: 10px 14px;
+  font-size: var(--font-size-14);
+}
+
+.came-small > :empty {
+  display: none;
+}
+
+@container shops (min-width: 760px) {
+  .came-heads,
+  .came-row {
+    display: grid;
+    grid-template-columns: 230px 190px minmax(0, 1fr);
+    gap: 0 18px;
+  }
+
+  .came-heads {
+    padding: 0 15px 6px;
+    color: var(--text-3);
+    font-size: var(--font-size-12);
+    font-weight: 600;
+  }
+
+  .came-far {
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .came-line {
+    grid-template-columns: 64px 150px minmax(0, 1fr);
+  }
+
+  .came-words {
+    grid-column: 3;
+  }
+
+  .came-small {
+    grid-template-columns: 230px minmax(0, 1fr) auto;
+  }
+
+  .came-small > :empty {
+    display: block;
+  }
+}
+
 /* One shop opened: its videos with every person who opened them, then the app. */
 .shop-panel {
   display: flex;
@@ -9581,6 +10104,255 @@ ol.shops-tiles li + li::before {
 
 .shop-timeline {
   align-self: flex-start;
+}
+
+/* What a shop did, told first on its panel: a line per video, a block per time it came. The rows
+   also list a chat's messages on Activity's Chats. */
+.shop-story {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.shop-story p {
+  margin: 0;
+}
+
+.story-videos,
+.story-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.story-videos {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.story-video,
+.story-block {
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+  background: var(--bg-sidebar);
+  font-size: var(--font-size-14);
+  line-height: 1.45;
+}
+
+.story-video {
+  display: grid;
+  grid-template-columns: minmax(0, 200px) minmax(0, 1fr);
+  gap: 4px 20px;
+}
+
+.story-video-sent {
+  color: var(--text-2);
+}
+
+.story-video-people {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.story-again {
+  color: var(--text-2);
+}
+
+.story-watched {
+  font-weight: 600;
+}
+
+.story-watched[data-end="true"] {
+  color: var(--ok);
+}
+
+.story-warn,
+.story-watched[data-warn="true"],
+.story-row[data-warn="true"] .story-row-words {
+  color: var(--warn);
+  overflow-wrap: anywhere;
+}
+
+.story-block-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  align-items: center;
+}
+
+.story-block-when {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 28px;
+  color: var(--text);
+  font-weight: 600;
+  text-align: left;
+}
+
+.story-block-when svg,
+.story-looks svg {
+  flex-shrink: 0;
+  color: var(--text-3);
+}
+
+/* Quick looks next to each other, as one line. */
+.story-looks {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  align-self: flex-start;
+  min-height: 28px;
+  padding: 0 14px;
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+  text-align: left;
+}
+
+.story-block-facts {
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+}
+
+.story-block-back {
+  color: var(--text);
+  font-size: var(--font-size-13);
+  font-weight: 600;
+}
+
+.story-rows {
+  margin-top: 6px;
+}
+
+.story-row {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 0 14px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+}
+
+.story-row time {
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+  font-variant-numeric: tabular-nums;
+}
+
+.story-row-words {
+  overflow-wrap: anywhere;
+}
+
+.story-row[data-who="agent"] .story-row-words,
+.story-row[data-who="staff"] .story-row-words {
+  color: var(--text-2);
+}
+
+.story-row[data-who="shop"] .story-said {
+  font-weight: 600;
+}
+
+.story-row a,
+.story-every {
+  color: var(--accent-text);
+}
+
+.story-every {
+  min-height: 28px;
+  margin-left: 106px;
+  font-size: var(--font-size-13);
+}
+
+.story-whole {
+  margin-left: 8px;
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Activity's Chats. The shop's email and the chat's name wrap, so the time always shows. */
+.chats-table td:nth-child(-n + 2) {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.chats-sent-word {
+  display: none;
+}
+
+.chats-messages {
+  margin-bottom: 8px;
+}
+
+.chats-messages .story-row {
+  grid-template-columns: 180px minmax(0, 1fr);
+}
+
+.chats-own {
+  max-width: 520px;
+  margin-top: 12px;
+}
+
+@media (max-width: 720px) {
+  .story-video,
+  .chats-messages .story-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .story-row {
+    gap: 0 8px;
+  }
+
+  .story-every {
+    margin-left: 100px;
+  }
+
+  /* No room for four columns: each chat is a small card, its count says what it counts. */
+  .chats-table,
+  .chats-table tbody,
+  .chats-table .activity-unfolded,
+  .chats-table .activity-unfolded td {
+    display: block;
+  }
+
+  .chats-table thead {
+    display: none;
+  }
+
+  .chats-table .activity-table-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 8px 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .chats-table .activity-table-row td {
+    padding: 2px 4px;
+    border-top: 0;
+  }
+
+  /* The email with the count, then the name and the time on lines of their own. */
+  .chats-table .activity-table-row td:nth-child(2),
+  .chats-table .activity-table-row td:nth-child(3) {
+    grid-column: 1 / -1;
+  }
+
+  .chats-table .activity-table-row td:nth-child(4) {
+    grid-row: 1;
+    grid-column: 2;
+  }
+
+  .chats-table .activity-unfolded td {
+    padding-inline: 4px;
+  }
+
+  .chats-sent-word {
+    display: inline;
+  }
 }
 
 /* Staff's Connections page (spec #2012): one row per mailbox, with whether it works. */
@@ -10152,11 +10924,21 @@ button.shop-words-chip {
   font-size: var(--font-size-12);
 }
 
-/* At the top of To send: a mailbox that is not read, and the last Skip with its Undo. */
+/* On To send: a mailbox that is not read, on top, and the last Skip with its Undo. */
 .to-send-notice {
   flex-wrap: wrap;
   justify-content: space-between;
   margin-top: 10px;
+}
+
+/* The last Skip, where its row was. */
+.to-send-skipped {
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+
+.to-send-skipped .to-send-notice {
+  margin-top: 0;
 }
 
 .to-send-notice > span {
@@ -10165,6 +10947,27 @@ button.shop-words-chip {
 
 .to-send-notice .to-send-more {
   flex-shrink: 0;
+}
+
+/* One shop's link in an email to another, above every row, with what staff can do about it. */
+.to-send-wrong {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.to-send-wrong-buttons {
+  --tap-room-x: 4px;
+  --tap-room-y: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.to-send-wrong-buttons .text-button {
+  padding: 8px 12px;
 }
 
 /* A quiet button that reads as a link. */
@@ -11353,6 +12156,19 @@ button.shop-words-chip {
   font-size: var(--font-size-13);
 }
 
+/* Change price on a People row: the box for one shop's price with its buttons. */
+.people-price-form,
+.people-price-field {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.people-price-field .staff-search {
+  width: 88px;
+}
+
 /* Remove card's confirm takes its own line under the row, so the row's words keep room. */
 .people-row-actions.people-row-confirm {
   flex-basis: 100%;
@@ -11460,6 +12276,17 @@ button.shop-words-chip {
     --tap-room-x: 2px;
   }
 
+  /* They wrap 4px apart too. */
+  .activity-tabs {
+    --tap-room-y: 2px;
+  }
+
+  /* A story's rows sit 13px apart, and one line high each. */
+  .story-row,
+  .story-every {
+    --tap-room-y: 6px;
+  }
+
   /* Its kinds of rows wrap 6px apart, and a timeline's rows are a line high each. */
   .activity-groups {
     --tap-room-x: 4px;
@@ -11478,6 +12305,12 @@ button.shop-words-chip {
   /* The two numbers inside the Watched tile sit 6px apart, under the tile's own button. */
   .shops-tile-parts {
     --tap-room-x: 3px;
+  }
+
+  /* A row's links on By day sit 14px apart, and 6px when they wrap. */
+  .days-links {
+    --tap-room-x: 7px;
+    --tap-room-y: 3px;
   }
 
   /* A shop's pile and Open thread sit 14px apart, with its row's own button above. */
@@ -11578,27 +12411,6 @@ button.shop-words-chip {
   --dev-note-soft: rgba(185, 160, 255, 0.12);
 }
 
-.dev-note-mark {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin-left: 6px;
-  border-radius: 0;
-  background: var(--dev-note);
-  vertical-align: middle;
-}
-
-/* A scene with a dev note: a violet square in its top corner. */
-.scene-bar-part.dev-noted::before {
-  content: "";
-  position: absolute;
-  top: 3px;
-  right: 3px;
-  width: 5px;
-  height: 5px;
-  background: var(--dev-note);
-}
-
 .dev-strip {
   display: flex;
   flex-direction: column;
@@ -11645,13 +12457,6 @@ button.shop-words-chip {
   flex-direction: column;
   gap: 6px;
   margin-top: 10px;
-}
-
-.panel-scene .dev-note {
-  padding: 8px 10px;
-  border-left: 2px solid var(--dev-note);
-  border-radius: var(--radius-8);
-  background: var(--dev-note-soft);
 }
 
 .dev-note-head {
@@ -11725,23 +12530,6 @@ button.shop-words-chip {
 .dev-note-box:focus {
   outline: none;
   border-color: var(--border-focus);
-}
-
-.dev-note-before {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  color: var(--text-3);
-  font-size: var(--font-size-12);
-}
-
-.dev-note-before p {
-  margin: 0;
-  color: var(--text-2);
-  font-size: var(--font-size-13);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
 .dev-note-state {

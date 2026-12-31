@@ -11,15 +11,26 @@ import type {
   ActivityRow,
   ActivityStep,
   ActivityVideo,
+  CameShop,
+  InTheApp,
   RowGroup,
+  SentDays,
+  SentRow,
   SentVideo,
+  ShopChat,
+  ShopChatMessage,
   SharedLinkRow,
   ShopGroup,
   ShopRow,
+  ShopStory,
   Sitting,
+  StoryBlock,
+  StoryRow,
   Watcher,
   WholeShop,
 } from "./activityApi";
+import { sessionTitle } from "./sessionTitle";
+import { ShopStoryView } from "./ShopStory";
 
 const NOW = "2026-12-16T12:00:00Z";
 const CSRF = "csrf-from-cookie";
@@ -275,6 +286,230 @@ const WHOLE: WholeShop = {
   cant_know: ["A person who opened it on a phone and a laptop counts as two people."],
 };
 
+const SENT_ROW: SentRow = {
+  key: COPPERLINE.key,
+  name: "Copperline",
+  reason: null,
+  nth: 2,
+  typed_by_hand: true,
+  sent: "3:48 PM · Instantly",
+  app: null,
+};
+const QUIET_DAY = {
+  sent: 1,
+  opened: 0,
+  watched: 0,
+  end: 0,
+  pressed_download: 0,
+  answered: 0,
+  started_after: 0,
+};
+const CAME: CameShop = {
+  key: COPPERLINE.key,
+  name: "Copperline",
+  email: "hello@copperline.example",
+  finished_ads: 1,
+  how_far: { words: "Tapped the card button", money: true },
+  on_now_since: null,
+  day: "Today",
+  lines: [
+    { at: "1:01 AM", kind: "visit", tag: "18 min · 4 on screen", words: "Played finished ad 1" },
+    { at: "12:56 AM", kind: "video", tag: "video you emailed", words: "Watched Ad 1 to the end" },
+  ],
+  more: 2,
+  visits: "4 real visits on 2 days · before today: Dec 12",
+  warnings: ["This browser also made Birch's account (Dec 14, 12:02 PM)"],
+};
+const IN_THE_APP: InTheApp = {
+  counts: { shops: 2, finished: 1, tapped: 1, saved: 0, today: 1 },
+  shops: [
+    CAME,
+    {
+      ...CAME,
+      key: "account:13",
+      name: "second@example.com",
+      email: "",
+      on_now_since: "1:12 AM",
+      finished_ads: 0,
+      how_far: { words: "Signed up", money: false },
+      day: "Today",
+      lines: [{ at: "1:14 AM", kind: "now", tag: "now", words: "Played finished ad 1" }],
+      more: 0,
+      visits: "",
+      warnings: [],
+    },
+  ],
+  never_started: [
+    { key: "shop:birch", name: "Birch & Bloom", email: "info@birch.example", opened: "Dec 14" },
+  ],
+  own: [{ account: 4, email: "staff@example.com", last_seen: "today, 1:10 AM" }],
+};
+
+/** Copperline opened Monday's video; eight shops didn't open Wednesday's. */
+const DAYS: SentDays = {
+  days: [
+    {
+      day: "2026-12-16",
+      name: "Wed Dec 16",
+      counts: { ...QUIET_DAY, sent: 8 },
+      note: "",
+      opened: [],
+      not_opened: Array.from({ length: 8 }, (_, index) => ({
+        ...SENT_ROW,
+        key: `shop:${index}`,
+        name: `Quiet shop ${index + 1}`,
+        nth: 1,
+        typed_by_hand: false,
+      })),
+    },
+    {
+      day: "2026-12-14",
+      name: "Mon Dec 14",
+      counts: { ...QUIET_DAY, opened: 1, watched: 1 },
+      note: "Opens were not recorded before Dec 16.",
+      opened: [
+        {
+          ...SENT_ROW,
+          did: {
+            words: "Watched 0:12 of 0:19",
+            furthest: 12,
+            length: 19,
+            warn: false,
+            more: ["2 people"],
+          },
+          first_open: { at: "4:39 PM", after: "51 min after", more: ["on a phone"] },
+          app: { words: "In the app · stopped at ", bold: "Paid", after: "not since this email" },
+          thread: "https://mail.example/thread-1",
+          links: [{ name: "Ad 1", page: "https://app.example/watch/abc" }],
+        },
+      ],
+      not_opened: [],
+    },
+  ],
+  no_email: {
+    videos: 2,
+    shops: [{ name: "Birch & Bloom", made: "Dec 13", videos: 2, opened: 1 }],
+  },
+};
+
+const SHOP_CHATS: Omit<ShopChat, "own">[] = [
+  {
+    chat: CHAT,
+    account: 12,
+    email: "hello@copperline.example",
+    started_at: "2026-12-15T21:50:00Z",
+    last_at: "2026-12-16T09:33:14Z",
+    sent: 2,
+  },
+  {
+    chat: { id: "session-9", name: "Birch Lamp", hidden: true },
+    account: 13,
+    email: "second@example.com",
+    started_at: "2026-12-14T08:00:00Z",
+    last_at: "2026-12-14T08:00:05Z",
+    sent: 1,
+  },
+];
+const SHOP_CHAT_MESSAGES: ShopChatMessage[] = [
+  { id: 1, at: "2026-12-15T21:50:09Z", what: "Shop wrote", text: "video", by_staff: false },
+  { id: 2, at: "2026-12-16T09:33:14Z", what: "Sent, then removed", text: null, by_staff: false },
+];
+
+const STORY_ROW: StoryRow = {
+  id: "row-1",
+  at: "2026-12-16T09:00:05Z",
+  who: "shop",
+  what: "Shop wrote",
+  said: "yes",
+  whole: null,
+  after: "with 1 photo",
+  chat: null,
+  warn: false,
+};
+const STORY_BLOCK: StoryBlock = {
+  start: "2026-12-16T09:00:05Z",
+  end: "2026-12-16T09:01:10Z",
+  length_seconds: 65,
+  away_seconds: 7200,
+  devices: ["computer, Chrome"],
+  sentence: "Sent a message",
+  by_staff: false,
+  live: false,
+  real: true,
+  also: [
+    {
+      name: "Birch",
+      email: "info@birch.example",
+      did: [{ what: "opened its video Ad 2", at: "2026-12-16T08:53:58Z" }],
+    },
+  ],
+  rows: [
+    STORY_ROW,
+    {
+      ...STORY_ROW,
+      id: "row-2",
+      at: "2026-12-16T09:01:00Z",
+      who: "agent",
+      what: "Agent answered",
+      said: "Which would you like?…",
+      whole: "Which would you like? A or B",
+      after: "",
+    },
+  ],
+};
+const STORY: ShopStory = {
+  videos: [
+    {
+      id: 2,
+      name: "Ad 2",
+      sent_at: "2026-12-16T06:37:49Z",
+      emailed: true,
+      not_opened: "Not opened",
+      people: [],
+    },
+    {
+      id: 1,
+      name: "Ad 1",
+      sent_at: "2026-12-15T22:20:00Z",
+      emailed: true,
+      not_opened: null,
+      people: [
+        {
+          opened_at: "2026-12-15T22:21:05Z",
+          device: "phone",
+          not_told_apart: false,
+          watched: "watched to the end",
+          to_the_end: true,
+          warn: false,
+          did: ["played twice", "downloaded"],
+        },
+        {
+          opened_at: "2026-12-16T07:00:01Z",
+          device: "computer",
+          not_told_apart: false,
+          watched: "watched to 0:05 of 0:19",
+          to_the_end: false,
+          warn: false,
+          did: [],
+        },
+      ],
+    },
+  ],
+  blocks: [
+    STORY_BLOCK,
+    {
+      ...STORY_BLOCK,
+      start: "2026-12-15T21:50:00Z",
+      end: "2026-12-15T21:59:00Z",
+      length_seconds: 540,
+      away_seconds: null,
+      sentence: "Made their account",
+      by_staff: true,
+      also: [],
+    },
+  ],
+};
+
 /** A row as the server gives it now, with its id, group and sitting. */
 function told(
   id: string,
@@ -414,6 +649,7 @@ function fakeBackend({ staff, now }: { staff: boolean; now?: "whole" | "paged" }
   const count = (group: ShopGroup) => shops.filter((one) => one.groups.includes(group)).length;
   let rows = [...NEWEST];
   const mine = new Set<number>();
+  const owned = new Set<number>();
   let ask = WHOLE.ask;
   const asks: { path: string; body: unknown }[] = [];
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
@@ -457,6 +693,8 @@ function fakeBackend({ staff, now }: { staff: boolean; now?: "whole" | "paged" }
         not_confirmed: [{ email: "waiting@example.com", at: "2026-12-16T10:30:05Z" }],
       });
     }
+    if (path === "/api/activity/in-the-app/") return Response.json(IN_THE_APP);
+    if (path === "/api/activity/shops/days/") return Response.json(DAYS);
     if (path === "/api/activity/shops/one/") {
       if (![COPPERLINE.key, "account:12"].includes(asked.searchParams.get("key")!)) {
         return Response.json({ detail: "Not found." }, { status: 404 });
@@ -464,8 +702,9 @@ function fakeBackend({ staff, now }: { staff: boolean; now?: "whole" | "paged" }
       const seen = mine.has(OPENED.id)
         ? { ...VIDEO, opened: false, said: "not opened yet", people: [], mine: [OPENED] }
         : VIDEO;
+      const told = now ? { story: STORY } : {};
       const link_page_rows = now ? FIRST_SITTING.map((one) => ({ ...one, sitting: null })) : [];
-      return Response.json({ ...WHOLE, ask, videos: [seen], link_page_rows });
+      return Response.json({ ...WHOLE, ...told, ask, videos: [seen], link_page_rows });
     }
     if (path === "/api/outreach/threads/4/ask/") {
       asks.push({ path, body: JSON.parse(init?.body as string) });
@@ -479,6 +718,21 @@ function fakeBackend({ staff, now }: { staff: boolean; now?: "whole" | "paged" }
       const said = JSON.parse(init.body as string) as { mine: boolean };
       if (said.mine) mine.add(Number(marking[1]));
       else mine.delete(Number(marking[1]));
+      return new Response(null, { status: 204 });
+    }
+    if (path === "/api/activity/chats/") {
+      return Response.json({
+        chats: SHOP_CHATS.map((one) => ({ ...one, own: owned.has(one.account) })),
+      });
+    }
+    if (path === `/api/activity/chats/${CHAT.id}/`) {
+      return Response.json({ messages: SHOP_CHAT_MESSAGES });
+    }
+    const owning = path.match(/^\/api\/activity\/accounts\/(\d+)\/own\/$/);
+    if (owning && init?.method === "POST") {
+      const said = JSON.parse(init.body as string) as { own: boolean };
+      if (said.own) owned.add(Number(owning[1]));
+      else owned.delete(Number(owning[1]));
       return new Response(null, { status: 204 });
     }
     if (path === "/api/activity/links/") return Response.json(LINKS);
@@ -528,6 +782,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 test("staff open Activity from the menu, before Free ads and cards", async () => {
@@ -550,7 +805,7 @@ test("the /activity address opens Activity at once for staff", async () => {
   render(<App />);
 
   const dialog = within(await screen.findByRole("dialog", { name: "Activity" }));
-  expect(await dialog.findByRole("button", { name: "Open Birch & Bloom" })).toBeTruthy();
+  expect(await dialog.findByRole("button", { name: "Open second@example.com" })).toBeTruthy();
 });
 
 test("a shop owner has no Activity in the menu, and /activity shows the normal app", async () => {
@@ -574,11 +829,17 @@ async function shopTimeline() {
   return { dialog, timeline };
 }
 
-/** Activity on its list of shops. */
-async function shopsList() {
+/** Activity as its address opens it. */
+async function activity() {
   window.history.replaceState(null, "", "/activity");
   render(<App />);
-  const dialog = within(await screen.findByRole("dialog", { name: "Activity" }));
+  return within(await screen.findByRole("dialog", { name: "Activity" }));
+}
+
+/** Activity on its list of shops. */
+async function shopsList() {
+  const dialog = await activity();
+  act(() => dialog.getByRole("tab", { name: "Shops" }).click());
   await dialog.findByRole("list", { name: "Shops" });
   const names = () =>
     within(dialog.getByRole("list", { name: "Shops" }))
@@ -640,6 +901,95 @@ test("a shop opens on its videos, with each person's steps and what they said", 
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Activity" })).toBeNull());
   await user.click(await screen.findByRole("button", { name: "Back to Activity" }));
   expect(await screen.findByRole("region", { name: "Copperline" })).toBeTruthy();
+});
+
+test("an open shop starts with its story, to the second, and opens the timeline at a stretch", async () => {
+  fakeBackend({ staff: true, now: "whole" });
+  const user = setup();
+  const { dialog } = await shopsList();
+  await user.click(dialog.getByRole("button", { name: "Open Copperline" }));
+
+  const story = within(await dialog.findByRole("region", { name: "What they did" }));
+  const videos = within(story.getByRole("list", { name: "Videos you sent, in short" }));
+  expect(
+    videos
+      .getAllByRole("listitem")
+      .map((one) => [...one.children].flatMap((part) => [part, ...part.querySelectorAll("p")]))
+      .map((parts) => parts.filter((one) => one.tagName !== "DIV").map((one) => one.textContent)),
+  ).toEqual([
+    ["Ad 2 · sent Wed Dec 16, 6:37:49 AM", "Not opened"],
+    [
+      "Ad 1 · sent Tue Dec 15, 10:20:00 PM",
+      "Watched to the end · opened Tue Dec 15, 10:21:05 PM on a phone · played twice · downloaded",
+      "Opened again Wed Dec 16, 7:00:01 AM on a computer · watched to 0:05 of 0:19",
+    ],
+  ]);
+
+  expect(story.getByText("Each time they came to the app · 2 times on 2 days")).toBeTruthy();
+  const today = within(
+    story.getByRole("region", { name: "Today, Wed Dec 16 · 9:00:05 AM to 9:01:10 AM" }),
+  );
+  expect(today.getByText("came back after 2 h")).toBeTruthy();
+  expect(today.getByText(/This browser is also info@birch.example/).textContent).toBe(
+    "This browser is also info@birch.example: opened its video Ad 2, Wed Dec 16, 8:53:58 AM",
+  );
+  expect(today.getAllByRole("listitem")[0].textContent).toBe(
+    "9:00:05 AMShop wrote: “yes” with 1 photo",
+  );
+  await user.click(today.getByRole("button", { name: "Show all" }));
+  expect(today.getByText("“Which would you like? A or B”")).toBeTruthy();
+
+  // An older day is one line until it is pressed.
+  const older = within(
+    story.getByRole("region", { name: "Tue Dec 15 · 9:50:00 PM to 9:59:00 PM" }),
+  );
+  expect(older.getByText("Made their account")).toBeTruthy();
+  expect(older.getByText("(probably you)")).toBeTruthy();
+  expect(older.queryByRole("list")).toBeNull();
+  await user.click(older.getByRole("button", { name: /Tue Dec 15/ }));
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    const first = this.matches(".activity-row") && this.textContent!.includes("9:50:00 PM");
+    return new DOMRect(0, first ? 500 : 0, 0, 0);
+  });
+  await user.click(older.getByRole("button", { name: /Show every tap and scroll/ }));
+
+  const sitting = await dialog.findByRole("region", { name: "Sitting 1" });
+  await waitFor(() => expect(sitting.getAttribute("data-open")).toBe("true"));
+  // The timeline stands on the moment the block began, not on its newest row.
+  await waitFor(() => expect(sitting.closest("section.activity-whole")!.scrollTop).toBe(500));
+  expect(dialog.getByRole("region", { name: "Sitting 2" }).getAttribute("data-open")).toBeNull();
+});
+
+test("Chats lists shops' chats with exact times, and staff's own go under one line", async () => {
+  fakeBackend({ staff: true });
+  const user = setup();
+  const { dialog } = await shopsList();
+  await user.click(dialog.getByRole("tab", { name: "Chats" }));
+
+  const shops = within(await dialog.findByRole("table", { name: "Shops' chats" }));
+  expect(shops.getByText("Today, 9:33:14 AM")).toBeTruthy();
+  expect(shops.getByText("Mon Dec 14, 8:00:05 AM")).toBeTruthy();
+  expect(shops.getByText("deleted by the shop")).toBeTruthy();
+
+  await user.click(shops.getByRole("button", { name: "Birch Lamp" }));
+  expect(shops.queryByRole("link", { name: "Open chat" })).toBeNull();
+  await user.click(shops.getByRole("switch", { name: "This account is mine" }));
+  await user.click(await dialog.findByRole("button", { name: "Yours · 1 chat" }));
+  expect(
+    within(dialog.getByRole("table", { name: "Your chats" })).getByText("second@example.com"),
+  ).toBeTruthy();
+  expect(shops.queryByText("second@example.com")).toBeNull();
+
+  await user.click(shops.getByRole("button", { name: sessionTitle(CHAT, { staff: true }) }));
+  const messages = within(await shops.findByRole("list", { name: "Messages" }));
+  expect(messages.getAllByRole("listitem").map((one) => one.textContent)).toEqual([
+    "Tue Dec 15, 9:50:09 PMShop wrote: “video”",
+    "Wed Dec 16, 9:33:14 AMSent, then removed",
+  ]);
+  await user.click(shops.getByRole("link", { name: "Open chat" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Activity" })).toBeNull());
+  await user.click(await screen.findByRole("button", { name: "Back to Activity" }));
+  expect(await screen.findByRole("list", { name: "Messages" })).toBeTruthy();
 });
 
 test("staff say what an email to the shop should do, and it waits on To send", async () => {
@@ -953,4 +1303,153 @@ test("the Sign-up links tab lists each link, and a row unfolds its opens", async
   const links = within(await dialog.findByRole("table", { name: "Sign-up links" }));
   await user.click(links.getByRole("button", { name: "one-person link" }));
   expect(links.getByText(/phone · Safari/).textContent).toBe("Dec 15, 9:49:00 PM · phone · Safari");
+});
+
+/** Activity on By day. */
+async function byDay(user: ReturnType<typeof setup>) {
+  const { dialog } = await shopsList();
+  await user.click(dialog.getByRole("tab", { name: "By day" }));
+  return dialog;
+}
+
+test("By day opens on the newest day, and a press on a day's head opens or closes it", async () => {
+  fakeBackend({ staff: true });
+  const user = setup();
+  const dialog = await byDay(user);
+
+  const quiet = () =>
+    within(dialog.getByRole("list", { name: "Not opened yet, Wed Dec 16" })).getAllByRole(
+      "listitem",
+    ).length;
+  const newest = await dialog.findByRole("button", { name: /Wed Dec 16 8 shops/ });
+  expect(newest.getAttribute("aria-expanded")).toBe("true");
+  expect(quiet()).toBe(6);
+  await user.click(dialog.getByRole("button", { name: "Show 2 more" }));
+  expect(quiet()).toBe(8);
+
+  const older = dialog.getByRole("button", { name: /Mon Dec 14 1 shop$/ });
+  expect(older.getAttribute("aria-expanded")).toBe("false");
+  expect(dialog.queryByText("Copperline")).toBeNull();
+  await user.click(older);
+  const row = within(dialog.getByRole("list", { name: "Opened it, Mon Dec 14" }));
+  expect(row.getByText("2nd video")).toBeTruthy();
+  expect(row.getByText("typed by hand")).toBeTruthy();
+  expect(row.getByText("sent 3:48 PM · Instantly")).toBeTruthy();
+  expect(row.getByText(/not since this email/).textContent).toBe(
+    "In the app · stopped at Paid (not since this email)",
+  );
+  expect(row.getByRole("link", { name: "Watch link ↗" }).getAttribute("href")).toBe(
+    "https://app.example/watch/abc",
+  );
+
+  await user.click(newest);
+  await act(async () => vi.advanceTimersByTime(30_000));
+  expect(newest.getAttribute("aria-expanded")).toBe("false");
+});
+
+test("a shop opened from By day leads back to its day, also from its chat", async () => {
+  fakeBackend({ staff: true });
+  const user = setup();
+  const dialog = await byDay(user);
+  await user.click(await dialog.findByRole("button", { name: /Mon Dec 14/ }));
+  const everything = dialog.getByRole("button", { name: "Everything it did, Copperline" });
+  await user.click(everything);
+  const shop = within(await dialog.findByRole("region", { name: "Copperline" }));
+  await user.click(await shop.findByRole("button", { name: "Back to Mon Dec 14" }));
+  expect(dialog.queryByRole("region", { name: "Copperline" })).toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(everything));
+
+  await user.click(everything);
+  await user.click(await dialog.findByRole("link", { name: "Open the chat you made for it" }));
+  await user.click(await screen.findByRole("button", { name: "Back to Activity" }));
+  await screen.findByRole("button", { name: "Back to Mon Dec 14" });
+  expect(
+    screen.getByRole("button", { name: /Mon Dec 14 1 shop/ }).getAttribute("aria-expanded"),
+  ).toBe("true");
+});
+
+test("By day lists the videos no email was found for", async () => {
+  fakeBackend({ staff: true });
+  const user = setup();
+  const dialog = await byDay(user);
+  await user.click(await dialog.findByRole("button", { name: "Show them" }));
+  expect(dialog.getByRole("list", { name: "Videos with no email found" }).textContent).toBe(
+    "Birch & Bloom · link made Dec 13 · 2 videos · 1 opened",
+  );
+});
+
+test("In the app tells the last day each shop came, how far it got and who it may be", async () => {
+  fakeBackend({ staff: true });
+  const dialog = await activity();
+  const shops = within(await dialog.findByRole("list", { name: "Shops in the app" }));
+  const [first, second] = shops
+    .getAllByRole("listitem")
+    .filter((one) => one.classList.contains("came-row"));
+  expect(dialog.getByText("2 shops have an account.").parentElement!.textContent).toContain(
+    "1 finished an ad · 1 tapped the card button · none saved a card · 1 came today.",
+  );
+  for (const words of [
+    "1 ad",
+    "Tapped the card button",
+    "Today",
+    "1:01 AM 18 min · 4 on screen Played finished ad 1",
+    "12:56 AM video you emailed Watched Ad 1 to the end",
+    "+2 more that day",
+    "4 real visits on 2 days · before today: Dec 12",
+    "This browser also made Birch's account (Dec 14, 12:02 PM)",
+  ]) {
+    expect(first.textContent).toContain(words);
+  }
+  expect(second.textContent).toBe(
+    "second@example.com0 ads Signed upOn now · since 1:12 AM1:14 AM now Played finished ad 1",
+  );
+});
+
+test("a shop opened from In the app leads back to it, and an open group stays open", async () => {
+  const backend = fakeBackend({ staff: true });
+  const user = setup();
+  const dialog = await activity();
+  const group = await dialog.findByRole("button", {
+    name: /Opened their own link, never started · 1 · newest: Dec 14/,
+  });
+  await user.click(group);
+  const asks = () => backend.requests.filter((url) => url === "/api/activity/in-the-app/").length;
+  const before = asks();
+  await act(async () => vi.advanceTimersByTime(30_000));
+  await waitFor(() => expect(asks()).toBe(before + 1));
+  expect(dialog.getByRole("button", { name: "Open Birch & Bloom" })).toBeTruthy();
+
+  await user.click(dialog.getByRole("button", { name: "Open Copperline" }));
+  await user.click(await dialog.findByRole("button", { name: "Back to In the app" }));
+  expect(dialog.queryByRole("region", { name: "Copperline" })).toBeNull();
+  await waitFor(() =>
+    expect(document.activeElement).toBe(dialog.getByRole("button", { name: "Open Copperline" })),
+  );
+});
+
+test("quick looks next to each other are one line, which opens to show them", async () => {
+  const user = setup();
+  const look = (day: number, more: Partial<StoryBlock> = {}): StoryBlock => ({
+    ...STORY_BLOCK,
+    start: `2026-12-${day}T09:00:05Z`,
+    end: `2026-12-${day}T09:00:09Z`,
+    real: false,
+    also: [],
+    ...more,
+  });
+  render(
+    <ShopStoryView
+      story={{
+        videos: [],
+        blocks: [look(14), look(13, { by_staff: true }), look(12), look(11), look(10)],
+      }}
+      noPerson={null}
+      onOpenChat={() => {}}
+      onOpenTimeline={() => {}}
+    />,
+  );
+  const shown = () => screen.getAllByRole("region", { name: /9:00:05 AM/ }).length;
+  expect(shown()).toBe(2);
+  await user.click(screen.getByRole("button", { name: "3 quick looks · Dec 10 to Dec 12" }));
+  expect(shown()).toBe(5);
 });

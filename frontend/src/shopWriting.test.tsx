@@ -24,6 +24,7 @@ beforeEach(() => {
       asked_for: "- Keep it short.",
     },
     automatic_reply_on: false,
+    automatic_follow_ups_on: false,
     ad_by_itself_on: false,
     late_after_hours: 24,
   };
@@ -131,7 +132,8 @@ test("a refused save says why and keeps what was typed", async () => {
 
 test.each([
   ["Automatic reply", "automatic-reply", "Make the ad by itself"],
-  ["Make the ad by itself", "ad-by-itself", "Automatic reply"],
+  ["Automatic follow-up", "automatic-follow-ups", "Automatic reply"],
+  ["Make the ad by itself", "ad-by-itself", "Automatic follow-up"],
 ])("the switch %s turns on alone, and stays off when that failed", async (name, path, other) => {
   const user = userEvent.setup();
   const { dialog } = await opened();

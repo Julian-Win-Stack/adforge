@@ -11,6 +11,10 @@ PLAN_SCENE_BOXES = ("hands", "words_on_screen", "carries")
 AUTOMATIC_PAGE_CALL = "call_owner_product_link_"
 COMPARE_PRODUCT_PAGES = "compare_product_pages"
 JOIN_PRODUCT_PAGE = "join_product_page"
+OPEN_PRODUCT_CHAT = "open_product_chat"
+# On a page read's call (`ToolCall.asked_about`) handed back before the read was done, so the
+# owner's message could be answered: the read carries on and is handed over by a later call.
+STILL_READING = "still reading"
 # Code's own call for one shot of the Producer's draw_product_shots (agents.product_shots):
 # its scene step is the Producer's, but the call is never in the Producer's conversation.
 PRODUCT_SHOT_AGENT = "producer_shot"
@@ -214,6 +218,8 @@ class SystemNote(models.Model):
         # a request that does not end with a user message (#1473, agents/loop.py).
         CARRY_ON = "carry_on"
         PICTURE_FIX = "picture_fix"
+        # The app opened a chat of its own for another product (agents/own_chats.py).
+        OWN_CHAT = "own_chat"
 
     session = models.ForeignKey(
         "chat.Session", on_delete=models.CASCADE, related_name="system_notes"

@@ -9,7 +9,7 @@ import uuid
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from accounts.models import PendingSignUp
@@ -20,12 +20,24 @@ from jobs.models import Job, ProducedItem, Product
 from outreach import chats, drafts, sorting
 from outreach.models import Draft, OutreachMessage, OutreachThread, ShopLink
 
-from . import answer_mail, box_steps, shared_question, staff_looks, stuck_alerts, timeline
+from . import (
+    answer_mail,
+    box_steps,
+    shared_question,
+    staff_looks,
+    story,
+    stuck_alerts,
+    timeline,
+)
 from .lines import ALL_SHARED
 from .models import Row, SharedAnswer, Visit
-from .words import reached_the_end
+from .words import best_play, reached_the_end, whose, why_not_played
 
 ANSWER_CUT = 80
+# What proves that a browser is another shop's too.
+MADE, USED = "made that account", "used that account"
+# An account this close to a visit was made in it.
+_JUST_MADE = timedelta(minutes=2)
 # An email thread's link in a chat's name says nothing to a reader (frontend: sessionTitle.ts).
 _THREAD_LINK = re.compile(
     r"\S*(?:app\.instantly\.ai/app/unibox/|mail\.google\.com/mail/)\S*", re.IGNORECASE
@@ -68,15 +80,16 @@ class _Began:
 
 
 @dataclass
-class _Video:
+class SentVideo:
     """One shared link with what people did on it, newest first."""
 
     link: SharedVideo
     asks: bool
     emailed_at: datetime | None = None
     last_emailed_at: datetime | None = None
-    # The ids of the threads it was emailed in, and of the last one.
+    # The ids of the threads it was emailed in, and of the first and the last one.
     threads: set[int] = field(default_factory=set)
+    first_thread: int | None = None
     last_thread: int | None = None
     # An email not sent holds it: writing the draft makes the link.
     in_draft: bool = False
@@ -112,7 +125,7 @@ class _Video:
 
 
 @dataclass
-class _Shop:
+class Shop:
     key: str
     name: str
     email: str = ""
@@ -121,11 +134,11 @@ class _Shop:
     person: timeline.Person | None = None
     # Its own link's row on the old People list, when it has no account yet.
     waiting: dict[str, Any] | None = None
-    videos: list[_Video] = field(default_factory=list)
+    videos: list[SentVideo] = field(default_factory=list)
     # Ones that count nowhere, as all that was done on them is marked as staff's: for Undo.
-    marked: list[_Video] = field(default_factory=list)
+    marked: list[SentVideo] = field(default_factory=list)
     # Links the shop made itself: not videos we sent, so they count nowhere.
-    own_videos: list[_Video] = field(default_factory=list)
+    own_videos: list[SentVideo] = field(default_factory=list)
     chats: dict[uuid.UUID, Session] = field(default_factory=dict)
     own_chats: list[Session] = field(default_factory=list)
     # Only a chat whose videos fit no one shop: the shops they fit, if any, and why it is here.
@@ -194,28 +207,18 @@ class _Shop:
         return [group for group in GROUPS if holds[group]]
 
 
-def _best(plays: list[Row]) -> Row:
-    """The play that got the furthest through its video."""
-
-    def reached(play: Row) -> tuple[bool, float, float]:
-        furthest = float(play.details.get("furthest") or 0.0)
-        length = play.details.get("length")
-        return reached_the_end(play.details), furthest / length if length else 0.0, furthest
-
-    return max(plays, key=reached)
-
-
 # --- Which shops there are ------------------------------------------------------------------
 
 
-class _Everything:
+class Everything:
     """Every shop with its videos and what was done with them, in a fixed number of queries."""
 
     def __init__(self) -> None:
         self.began = _Began.read()
         self.viewers = staff_looks.staff_viewers()
-        self.shops: dict[str, _Shop] = {}
-        self.left_out = 0
+        self.shops: dict[str, Shop] = {}
+        # The videos of chats that have no row, by the chat's name: no shop and no views.
+        self.left_out: list[tuple[str, SentVideo]] = []
         self._threads()
         self._accounts()
         self._chats()
@@ -226,13 +229,22 @@ class _Everything:
         self._keep_listed()
         listed = [thread for shop in self.shops.values() for thread in shop.threads]
         self.replies = sorting.shown_replies(listed, no_first=True)
+        gone = Draft.objects.filter(automatic=True, state=Draft.State.SENT)
+        self._followed_up = dict(gone.values_list("thread_id", "sent_at"))
+
+    def followed_up_at(self, shop: Shop) -> datetime | None:
+        """When AdForge sent the shop its follow-up by itself."""
+        at = (self._followed_up.get(thread.pk) for thread in shop.threads)
+        return max((one for one in at if one), default=None)
 
     def _threads(self) -> None:
         """A shop for each email address Julian wrote to, with its own links."""
-        self.thread_shop: dict[int, _Shop] = {}
+        self.thread_shop: dict[int, Shop] = {}
+        self.threads: dict[int, OutreachThread] = {}
         for thread in OutreachThread.objects.select_related("mailbox").order_by("pk"):
             shop = self._at(f"shop:{thread.shop_email.lower()}", str(thread), thread.shop_email)
             shop.threads.append(thread)
+            self.threads[thread.pk] = thread
             shop.name = thread.shop_name or shop.name
             self.thread_shop[thread.pk] = shop
         others = []
@@ -264,7 +276,7 @@ class _Everything:
             if pk not in self.typed:
                 for email in {person.user.username.lower(), person.user.email.lower()} - {""}:
                     by_email[email].append(person)
-        self.account_shop: dict[int, _Shop] = {}
+        self.account_shop: dict[int, Shop] = {}
         for shop in list(self.shops.values()):
             made = [people[one.account_id] for one in shop.links if one.account_id in people]
             found = made or by_email[shop.email.lower()]
@@ -292,7 +304,7 @@ class _Everything:
             if link.account_id not in people:
                 self._at(f"link:{link.pk}", link.shop_name, link.email).links.append(link)
 
-    def _join(self, shop: _Shop, other: _Shop) -> None:
+    def _join(self, shop: Shop, other: Shop) -> None:
         """Makes `other` part of `shop`."""
         for thread in other.threads:
             self.thread_shop[thread.pk] = shop
@@ -330,7 +342,7 @@ class _Everything:
             else:
                 (its.videos if one.given else its.marked).append(one)
         whose = chats.shops_of_links([one.link for one in outside], self.matcher)
-        unknown: dict[uuid.UUID, list[_Video]] = defaultdict(list)
+        unknown: dict[uuid.UUID, list[SentVideo]] = defaultdict(list)
         for one in outside:
             fits = {
                 shop.key: shop
@@ -346,15 +358,16 @@ class _Everything:
         products = _products([one for found in unknown.values() for one in found])
         for pk, found in unknown.items():
             counts = any(one.opened or one.emailed_at for one in found)
-            if not counts:
-                self.left_out += len(found)
-                if not any(one.mine for one in found):
-                    continue
             first = found[0]
             product = products.get((pk, first.link.attachment.ad or 1))
             name = answer_mail.name_without_thread(first.session, product)
             name = _THREAD_LINK.sub("", name).strip(" ·") or "A shop"
-            chat = self._at(f"chat:{pk}", f"Chat “{name}”", "")
+            name = f"Chat “{name}”"
+            if not counts:
+                self.left_out += [(name, one) for one in found]
+                if not any(one.mine for one in found):
+                    continue
+            chat = self._at(f"chat:{pk}", name, "")
             if counts:
                 chat.videos = found
             else:
@@ -364,10 +377,10 @@ class _Everything:
             chat.several = bool(fit)
             chat.reason = _why_no_shop(fit)
 
-    def _with_what_was_done(self) -> list[_Video]:
+    def _with_what_was_done(self) -> list[SentVideo]:
         chat = "attachment__message__session"
         videos = {
-            link.pk: _Video(link, shared_question.asks(link))
+            link.pk: SentVideo(link, shared_question.asks(link))
             for link in SharedVideo.objects.select_related(
                 "made_by", f"{chat}__owner", f"{chat}__shop_chat", f"{chat}__staff_note"
             )
@@ -404,7 +417,8 @@ class _Everything:
         ):
             for token in chats.watch_tokens(text):
                 if sent := by_token.get(token):
-                    sent.emailed_at = sent.emailed_at or at
+                    if sent.emailed_at is None:
+                        sent.emailed_at, sent.first_thread = at, thread
                     sent.last_emailed_at, sent.last_thread = at, thread
                     sent.threads.add(thread)
         for listed in Draft.objects.exclude(state=Draft.State.SENT).values_list(
@@ -436,19 +450,19 @@ class _Everything:
             or any(one.mine for one in shop.marked)
         }
 
-    def _has_a_row(self, shop: _Shop) -> bool:
+    def _has_a_row(self, shop: Shop) -> bool:
         lettered = any(thread.pk in self.letters for thread in shop.threads)
         return bool(shop.videos or shop.person or shop.waiting or lettered)
 
     @property
-    def listed(self) -> list[_Shop]:
+    def listed(self) -> list[Shop]:
         """The shops with a row: all but those with nothing left but staff's own looks."""
         return [shop for shop in self.shops.values() if self._has_a_row(shop)]
 
-    def _at(self, key: str, name: str, email: str) -> _Shop:
-        return self.shops.setdefault(key, _Shop(key, name, email))
+    def _at(self, key: str, name: str, email: str) -> Shop:
+        return self.shops.setdefault(key, Shop(key, name, email))
 
-    def shop_json(self, shop: _Shop) -> dict[str, Any] | None:
+    def shop_json(self, shop: Shop) -> dict[str, Any] | None:
         """The shop with its thread, as a person's `shop` on the timeline is given."""
         thread, link = shop.thread(), shop.link
         if thread is None and link is None:
@@ -458,7 +472,7 @@ class _Everything:
         return timeline.shop_json(link, thread, reply, letter) | {"name": shop.name}
 
 
-def _products(videos: list[_Video]) -> dict[tuple[uuid.UUID, int], Product]:
+def _products(videos: list[SentVideo]) -> dict[tuple[uuid.UUID, int], Product]:
     ads = Job.with_dropped.filter(session__in={one.session.pk for one in videos})
     return {
         (job.session_id, job.number): job.product
@@ -483,7 +497,7 @@ def _why_no_shop(fit: list[chats.LinkShop]) -> str:
 def everything() -> dict[str, Any]:
     """GET /api/activity/shops/: a row for every shop, how many are in each group, and what
     the page says under them."""
-    found = _Everything()
+    found = Everything()
     rows = [_row(shop, found) for shop in found.listed]
     oldest = datetime.min.replace(tzinfo=UTC)
     rows.sort(key=lambda row: (row["on_now"], row["when"] or oldest), reverse=True)
@@ -491,7 +505,7 @@ def everything() -> dict[str, Any]:
     return {
         "shops": rows,
         "counts": {group: counts[group] for group in GROUPS} | {"all": len(rows)},
-        "left_out": found.left_out,
+        "left_out": len(found.left_out),
         "recorded_from": vars(found.began),
         "notes": _under_the_list(found),
         "not_confirmed": [
@@ -503,10 +517,10 @@ def everything() -> dict[str, Any]:
     }
 
 
-def _under_the_list(found: _Everything) -> list[str]:
+def _under_the_list(found: Everything) -> list[str]:
     began = found.began
     notes = []
-    if many := found.left_out:
+    if many := len(found.left_out):
         links = "1 link" if many == 1 else f"{many} links"
         is_not = "is" if many == 1 else "are"
         notes.append(f"{links} with no shop and no views {is_not} not shown.")
@@ -519,19 +533,19 @@ def _under_the_list(found: _Everything) -> list[str]:
     return notes
 
 
-def _row(shop: _Shop, found: _Everything) -> dict[str, Any]:
+def _row(shop: Shop, found: Everything) -> dict[str, Any]:
     person = shop.person
     steps = _app_steps(shop)
     return {
         "key": shop.key,
         "account": person.user.pk if person else None,
         "name": shop.name,
-        "facts": _facts(shop),
+        "facts": _facts(shop, found),
         "reason": shop.reason,
         "groups": shop.groups(),
         "video": _video_line(shop, found.began),
         "note": _note(shop),
-        "app": _app_line(shop),
+        "app": app_line(shop),
         "steps": steps["steps"] if steps else [],
         "stopped_at": steps["stopped_at"] if steps else None,
         "when": _when(shop, found),
@@ -541,7 +555,7 @@ def _row(shop: _Shop, found: _Everything) -> dict[str, Any]:
     }
 
 
-def _facts(shop: _Shop) -> list[str]:
+def _facts(shop: Shop, found: Everything) -> list[str]:
     facts = [shop.email] if shop.email and shop.email != shop.name else []
     if not shop.videos:
         return facts
@@ -551,28 +565,21 @@ def _facts(shop: _Shop) -> list[str]:
         facts.append(f"sent {_day(min(emailed))}")
     else:
         facts.append(f"link made {_day(min(one.link.made_at for one in shop.videos))}")
+    if at := found.followed_up_at(shop):
+        facts.append(f"automatic follow-up sent {_day(at)}")
     return facts
 
 
-def _video_line(shop: _Shop, began: _Began) -> dict[str, Any]:
+def _video_line(shop: Shop, began: _Began) -> dict[str, Any]:
     """How far anyone got on any of its videos: `words` in bold, then `more`."""
-    opened = [one for one in shop.videos if one.opened]
     line: dict[str, Any] = {"words": "", "more": [], "furthest": None, "length": None}
     if not shop.videos:
         return line | {"words": "No video sent"}
-    if not opened:
+    if not any(one.opened for one in shop.videos):
         # Opens from before recording were never kept, so "not opened" would be a guess.
         old = all(one.link.made_at < began.opens for one in shop.videos)
         return line | {"words": f"No open since {_day(began.opens)}" if old else "Not opened yet"}
-    if plays := shop.plays:
-        line |= _how_far(plays, "Watched to the end", "Watched ")
-    else:
-        line["words"] = "Opened, didn't press play"
-    if len(shop.videos) > 1:
-        line["more"].append(f"{len(opened)} of {len(shop.videos)} videos")
-    people = {row.viewer for row in shop.rows} | {one.viewer for one in shop.answers}
-    if len(people - {""}) > 1:
-        line["more"].append(f"{len(people - {''})} people")
+    line |= watched_line(shop) | {"more": watched_by(shop)}
     if any(one.of(Row.Kind.SHARED_DOWNLOAD) for one in shop.videos):
         line["more"].append("downloaded")
     if any(one.of(Row.Kind.SHARED_CARD) for one in shop.videos):
@@ -582,9 +589,28 @@ def _video_line(shop: _Shop, began: _Began) -> dict[str, Any]:
     return line
 
 
-def _how_far(plays: list[Row], to_the_end: str, before: str = "") -> dict[str, Any]:
+def watched_line(shop: Shop) -> dict[str, Any]:
+    """The furthest anyone watched of any of its opened videos."""
+    if plays := shop.plays:
+        return how_far(plays, "Watched to the end", "Watched ")
+    return {"words": "Opened, didn't press play", "furthest": None, "length": None}
+
+
+def watched_by(shop: Shop) -> list[str]:
+    """How many of its videos were opened, and by how many people, where either is over one."""
+    said = []
+    if len(shop.videos) > 1:
+        opened = sum(one.opened for one in shop.videos)
+        said.append(f"{opened} of {len(shop.videos)} videos")
+    people = {row.viewer for row in shop.rows} | {one.viewer for one in shop.answers}
+    if len(people - {""}) > 1:
+        said.append(f"{len(people - {''})} people")
+    return said
+
+
+def how_far(plays: list[Row], to_the_end: str, before: str = "") -> dict[str, Any]:
     """The furthest play in words, and as two numbers for a bar when it stopped partway."""
-    best = _best(plays)
+    best = best_play(plays)
     if reached_the_end(best.details):
         return {"words": to_the_end, "furthest": None, "length": None}
     return {
@@ -594,17 +620,11 @@ def _how_far(plays: list[Row], to_the_end: str, before: str = "") -> dict[str, A
     }
 
 
-def _note(shop: _Shop) -> dict[str, Any] | None:
+def _note(shop: Shop) -> dict[str, Any] | None:
     """The one thing worth a second line: a video that didn't work for them, else what they
     answered, else that they saw the question."""
-    if trouble := _trouble(shop.videos):
-        video, row = trouble
-        words = (
-            f"{video.name} wouldn't load for them"
-            if row.kind == Row.Kind.SHARED_FAILED
-            else f"Pressed play on {video.name}, but it never started"
-        )
-        return {"words": words, "warn": True}
+    if trouble := trouble_with(shop.videos):
+        return {"words": trouble, "warn": True}
     if shop.answers:
         newest = shop.answers[0]
         said = f"Answered: {SharedAnswer.Answer(newest.answer).label}"
@@ -616,7 +636,7 @@ def _note(shop: _Shop) -> dict[str, Any] | None:
     return None
 
 
-def _trouble(videos: Iterable[_Video]) -> tuple[_Video, Row] | None:
+def trouble_with(videos: Iterable[SentVideo]) -> str:
     """The newest failed load or press that never started, with no later play of that video."""
     found = []
     for one in videos:
@@ -627,14 +647,19 @@ def _trouble(videos: Iterable[_Video]) -> tuple[_Video, Row] | None:
             if row.kind in (Row.Kind.SHARED_FAILED, Row.Kind.SHARED_PRESSED):
                 found.append((one, row))
                 break
-    return max(found, key=lambda pair: (pair[1].at, pair[1].pk), default=None)
+    if not found:
+        return ""
+    video, row = max(found, key=lambda pair: (pair[1].at, pair[1].pk))
+    if row.kind == Row.Kind.SHARED_FAILED:
+        return f"{video.name} wouldn't load for them"
+    return f"Pressed play on {video.name}, but it never started"
 
 
-def _app_steps(shop: _Shop) -> dict[str, Any] | None:
+def _app_steps(shop: Shop) -> dict[str, Any] | None:
     return shop.person.as_json() if shop.person else shop.waiting
 
 
-def _app_line(shop: _Shop) -> dict[str, str]:
+def app_line(shop: Shop) -> dict[str, str]:
     """Where the shop is in the app: `words`, then `bold`."""
     if not shop.known:
         return {"words": "Not known", "bold": ""}
@@ -648,7 +673,7 @@ def _app_line(shop: _Shop) -> dict[str, str]:
     return {"words": "Not in the app", "bold": ""}
 
 
-def _when(shop: _Shop, found: _Everything) -> datetime | None:
+def _when(shop: Shop, found: Everything) -> datetime | None:
     """When something last happened with the shop."""
     times = [row.at for row in shop.rows]
     times += [max(one.answered_at, one.text_sent_at or one.answered_at) for one in shop.answers]
@@ -661,7 +686,7 @@ def _when(shop: _Shop, found: _Everything) -> datetime | None:
     return max(times or [one.link.made_at for one in shop.videos], default=None)
 
 
-def _search(shop: _Shop) -> str:
+def _search(shop: Shop) -> str:
     words = [shop.name, shop.email, shop.reason or ""]
     if shop.person:
         words.append(timeline.email_of(shop.person.user))
@@ -676,7 +701,7 @@ def _search(shop: _Shop) -> str:
 def one(key: str, base_url: str) -> dict[str, Any] | None:
     """GET /api/activity/shops/one/?key=: everything about one shop, or None when no row has
     this key. "account:<id>" finds the shop that account is, by whatever key it is listed."""
-    found = _Everything()
+    found = Everything()
     shop = found.shops.get(key)
     if shop is None and key.startswith("account:"):
         shop = next(
@@ -709,9 +734,11 @@ def one(key: str, base_url: str) -> dict[str, Any] | None:
             for thread in shop.threads
         ],
         "ask": _ask(shop),
+        "story": _story(shop, found),
         "made_chats": [_chat(one) for one in _newest_first(shop.chats.values())],
         "own_chats": [_chat(one) for one in shop.own_chats],
         "emailed_at": min(emailed, default=None),
+        "follow_up_at": found.followed_up_at(shop),
         "videos": [
             _video(one, people, found.began, base_url, seconds.get(one.link.attachment.file))
             for one in videos
@@ -726,7 +753,84 @@ def one(key: str, base_url: str) -> dict[str, Any] | None:
     }
 
 
-def _ask(shop: _Shop) -> dict[str, Any] | None:
+def _story(shop: Shop, found: Everything) -> dict[str, Any]:
+    """What the shop did, told first: the videos it was sent, then each time it came to the app."""
+    user = shop.person.user if shop.person else None
+    return {
+        "videos": [
+            {
+                "id": video.link.pk,
+                "name": video.name,
+                "sent_at": video.sent_at,
+                "emailed": video.emailed_at is not None,
+            }
+            | story.sent_video(
+                video.rows, video.answers, _not_recorded(video.link.made_at, found.began)
+            )
+            for video in sorted(shop.videos, key=_newest_sent_first)
+        ],
+        "blocks": (
+            story.told(timeline.gathered(user), lambda viewers: other_shops(shop, found, viewers))
+            if user
+            else []
+        ),
+    }
+
+
+def other_shops(
+    shop: Shop, found: Everything, viewers: set[str]
+) -> dict[str, list[dict[str, Any]]]:
+    """What proves that these browsers are another shop's too, by browser: it made or used that
+    shop's account. Its opens of a video that shop was sent are told with it, but prove nothing
+    alone: a video can be forwarded. Each with its first time."""
+    viewers = viewers - found.viewers
+    known: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def add(viewer: str, other: Shop, what: str, at: datetime) -> None:
+        email = other.email or (timeline.email_of(other.person.user) if other.person else "")
+        one = known.setdefault(
+            (viewer, other.key), {"email": email or other.name, "name": other.name, "did": []}
+        )
+        one["did"].append({"what": what, "at": at})
+
+    used: set[tuple[str, int]] = set()
+    for visit in (
+        Visit.objects.filter(viewer__in=viewers, user__in=timeline.shops(), by_staff=False)
+        .exclude(user=shop.person.user if shop.person else None)
+        .select_related("user")
+        .order_by("started_at")
+    ):
+        its = found.account_shop.get(visit.user_id)
+        if its is None or its is shop or (visit.viewer, visit.user_id) in used:
+            continue
+        used.add((visit.viewer, visit.user_id))
+        joined = visit.user.date_joined
+        # The page opens a moment after the account is made in it.
+        made = visit.started_at - _JUST_MADE <= joined <= visit.started_at + _JUST_MADE
+        what, at = (MADE, joined) if made else (USED, visit.started_at)
+        add(visit.viewer, its, what, at)
+    for viewer, key in known:
+        other = found.shops[key]
+        opens = [
+            (row.at, one.name) for one in other.videos for row in one.rows if row.viewer == viewer
+        ]
+        if opens:
+            at, name = min(opens)
+            add(viewer, other, f"opened the {name} you sent that shop", at)
+    by_viewer: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for (viewer, _), its_shop in known.items():
+        its_shop["did"].sort(key=lambda did: did["at"])
+        by_viewer[viewer].append(its_shop)
+    return by_viewer
+
+
+def _not_recorded(made: datetime, began: _Began) -> str | None:
+    if made < began.opens:
+        return f"Not recorded before {timeline.pacific(began.opens)}."
+    return None
+
+
+def _ask(shop: Shop) -> dict[str, Any] | None:
     """Whether staff can have an email written to the shop here, and in which thread: the one
     its row's Open thread opens. None when Julian never wrote to it by email."""
     thread = shop.thread()
@@ -740,7 +844,7 @@ def _ask(shop: _Shop) -> dict[str, Any] | None:
     return {"state": state, "thread": thread.pk}
 
 
-def _newest_sent_first(video: _Video) -> tuple[float, int, int, int]:
+def _newest_sent_first(video: SentVideo) -> tuple[float, int, int, int]:
     """Videos sent in one email, or whose links were made together, go in their ads' order."""
     shown = video.link.attachment
     minute = video.sent_at.timestamp() // 60
@@ -759,13 +863,13 @@ def _chat(session: Session) -> dict[str, Any]:
     }
 
 
-def _lengths(videos: list[_Video]) -> dict[str, float | None]:
+def _lengths(videos: list[SentVideo]) -> dict[str, float | None]:
     """The length each finished video was made at, by its file: for one nobody played."""
     files = [one.link.attachment.file for one in videos]
     return dict(ProducedItem.objects.filter(file__in=files).values_list("file", "seconds"))
 
 
-def _why_no_person(shop: _Shop) -> str:
+def _why_no_person(shop: Shop) -> str:
     if shop.several:
         return "This video fits more than one shop, so we can't tell whose steps to show."
     if not shop.known:
@@ -776,7 +880,7 @@ def _why_no_person(shop: _Shop) -> str:
 class _People:
     """Who opened a shop's videos: each browser is a person, numbered by who came first."""
 
-    def __init__(self, shop: _Shop, began: _Began) -> None:
+    def __init__(self, shop: Shop, began: _Began) -> None:
         self.shop, self.began = shop, began
         first: dict[str, tuple[datetime, int]] = {}
         came = [(row.viewer, row.at, row.pk) for row in shop.rows]
@@ -826,8 +930,7 @@ class _People:
         if links:
             its = {one.pk for one in self.shop.links}
             name = next((self.shop.name for one in links if one.pk in its), links[0].shop_name)
-            of = f"{name}'" if name.endswith("s") else f"{name}'s"
-            return {"words": f"opened {of} own link", "sure": True}
+            return {"words": f"opened {whose(name)} own link", "sure": True}
         if self.number[viewer] > 1:
             words = "can't tell who: a second device, or someone it was forwarded to"
             return {"words": words, "sure": False}
@@ -835,7 +938,7 @@ class _People:
 
 
 def _video(
-    video: _Video, people: _People, began: _Began, base_url: str, seconds: float | None
+    video: SentVideo, people: _People, began: _Began, base_url: str, seconds: float | None
 ) -> dict[str, Any]:
     link, file = video.link, video.link.attachment.file
     lengths = [row.details["length"] for row in video.rows if row.details.get("length")]
@@ -861,11 +964,7 @@ def _video(
             if video.opened
             else "not opened yet"
         ),
-        "not_recorded": (
-            f"Not recorded before {timeline.pacific(began.opens)}."
-            if link.made_at < began.opens
-            else None
-        ),
+        "not_recorded": _not_recorded(link.made_at, began),
         "people": [_person(viewer, video, people, unsent) for viewer in known],
         "not_told_apart": (
             {
@@ -889,7 +988,7 @@ def _done(row: Row, unsent: set[int]) -> dict[str, Any]:
     }
 
 
-def _person(viewer: str, video: _Video, people: _People, unsent: set[int]) -> dict[str, Any]:
+def _person(viewer: str, video: SentVideo, people: _People, unsent: set[int]) -> dict[str, Any]:
     rows = [row for row in video.rows if row.viewer == viewer]
     answer = next((one for one in video.answers if one.viewer == viewer), None)
     newest = rows[0].details if rows else {}
@@ -927,13 +1026,11 @@ def _person_steps(
     came = rows[-1].at if rows else answer.answered_at if answer else None
     plays = [row for row in rows if row.kind == Row.Kind.SHARED_PLAY]
     if plays:
-        watched = _how_far(plays, "To the end")
+        watched = how_far(plays, "To the end")
         if len(plays) > 1 and any(reached_the_end(one.details) for one in plays):
             watched["words"] += f" · {len(plays)} plays"
     else:
-        wrong = next(
-            (r for r in rows if r.kind in (Row.Kind.SHARED_FAILED, Row.Kind.SHARED_PRESSED)), None
-        )
+        wrong = why_not_played(rows)
         words = timeline.shared_words(wrong) if wrong else "didn't press play"
         watched = {"words": words[0].upper() + words[1:], "warn": wrong is not None}
     steps = [
@@ -958,7 +1055,7 @@ def _person_steps(
     return steps
 
 
-def _own_video(video: _Video) -> dict[str, Any]:
+def _own_video(video: SentVideo) -> dict[str, Any]:
     plays = video.of(Row.Kind.SHARED_PLAY)
     return {
         "id": video.link.pk,
@@ -966,12 +1063,12 @@ def _own_video(video: _Video) -> dict[str, Any]:
         "made_at": video.link.made_at,
         "people": len({row.viewer for row in video.rows} - {""}),
         "plays": len(plays),
-        "watched": _how_far(plays, "To the end")["words"] if plays else "",
+        "watched": how_far(plays, "To the end")["words"] if plays else "",
         "downloads": len(video.of(Row.Kind.SHARED_DOWNLOAD)),
     }
 
 
-def _cant_know(shop: _Shop, people: _People, began: _Began) -> list[str]:
+def _cant_know(shop: Shop, people: _People, began: _Began) -> list[str]:
     """What the records can't tell about this shop."""
     said = [
         "A person here is a browser. The same person on a phone and a laptop counts as two, and "

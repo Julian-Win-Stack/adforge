@@ -29,7 +29,7 @@ from chat.api import NotSent
 from chat.models import Session
 from jobs.product_page_finder import NotOpened, product_at
 
-from . import drafts, shop_links, sorting, tasks, writing
+from . import drafts, link_lock, shop_links, sorting, tasks, writing, wrong_links
 from .models import (
     OutreachMessage,
     OutreachSettings,
@@ -44,6 +44,8 @@ EMAIL_TAKEN = "That email already has an AdForge account."
 TAKEN_OVER = "This account has its own password now. Sign in to open it."
 PRODUCT_CHANGED = "The product changed. Check it's the right one, then press Make my ad again."
 NO_PRODUCT = "Paste the link to your product's page first."
+NOT_YOURS = "This link isn't yours."
+LOCKED = "Reload the page and type your email to open it."
 STAFF = (
     "You're signed in as staff, so this link doesn't sign you in as the shop. "
     "Open it in a private window to use it."
@@ -86,6 +88,11 @@ def _refused(code: str, detail: str) -> Response:
     return Response({"code": code, "detail": detail}, status=status.HTTP_409_CONFLICT)
 
 
+def _locked(detail: str = "") -> Response:
+    """What a locked link says to a browser it doesn't know: nothing of the shop."""
+    return Response({"state": "locked", "detail": detail})
+
+
 def _viewer(request: Request) -> str:
     """The browser's viewer id, the one it has on shared videos' pages."""
     return recording.viewer_id(
@@ -109,6 +116,8 @@ class ShopPage(_ShopLinkView):
 
     def get(self, request: Request, token: str) -> Response:
         link = shop_links.opened(token)
+        if not link_lock.may_enter(request._request, link):
+            return _locked()
         if link.account is not None:
             return Response({"state": "started"})
         return Response(_page(link))
@@ -117,13 +126,23 @@ class ShopPage(_ShopLinkView):
 class OpenShopLink(_ShopLinkView):
     """POST /api/shop-links/<token>/open/: the page was opened in a browser. Recorded, except
     for staff's own looks; once the shop has started it signs the browser in, unless the
-    account is its email's owner's by now. A browser signed in as staff stays staff."""
+    account is its email's owner's by now. A browser signed in as staff stays staff.
+    A locked link asks a browser it doesn't know for the shop's email, given as {"email"}, and
+    until then says nothing and records nothing."""
 
     def post(self, request: Request, token: str) -> Response:
         check_csrf(request)
         link = shop_links.opened(token)
         # A shop on an address staff used is not marked as staff's here: it couldn't start.
         viewer = _viewer(request)
+        if not link_lock.may_enter(request._request, link, viewer):
+            typed = _typed_email(request)
+            if not typed:
+                return _locked()
+            if not link_lock.is_its_email(link, typed):
+                wrong_links.refused_at_lock(link, typed)
+                return _locked(NOT_YOURS)
+        link_lock.let_in(request._request, link)
         if not (
             staff_looks.is_staff_look(request._request, "") or staff_looks.is_staff_viewer(viewer)
         ):
@@ -143,6 +162,11 @@ class OpenShopLink(_ShopLinkView):
         return _signed_in(request, link.account, shop_links.newest_session(link.account))
 
 
+def _typed_email(request: Request) -> str:
+    given = request.data.get("email") if isinstance(request.data, dict) else None
+    return given.replace("\x00", "").strip() if isinstance(given, str) else ""
+
+
 class PastedLinkSerializer(serializers.Serializer[None]):
     page = serializers.CharField(max_length=shop_links.LINK_LENGTH)
 
@@ -156,7 +180,9 @@ class ShopLinkProduct(_ShopLinkView):
 
     def post(self, request: Request, token: str) -> Response:
         check_csrf(request)
-        shop_links.opened(token)  # Nothing is fetched for a link that is off.
+        # Nothing is fetched for a link that is off or locked.
+        if not link_lock.may_enter(request._request, shop_links.opened(token)):
+            return _refused("locked", LOCKED)
         given = PastedLinkSerializer(data=request.data)
         if not given.is_valid():
             return _refused("no_page", CANNOT_OPEN)
@@ -189,6 +215,8 @@ class StartFromShopLink(_ShopLinkView):
         # Staff get this link from a shared video's page too (activity/shared_question.py).
         if staff_looks.is_staff_viewer(_viewer(request)):
             return _refused("staff", STAFF_BROWSER)
+        if not link_lock.may_enter(request._request, shop_links.opened(token), _viewer(request)):
+            return _refused("locked", LOCKED)
         given = StartSerializer(data=request.data)
         given.is_valid(raise_exception=True)
         try:
@@ -207,7 +235,7 @@ class StartFromShopLink(_ShopLinkView):
 
 
 class Writing(APIView):
-    """GET and PUT /api/outreach/writing/: the boxes of "How I write to shops", the two switches
+    """GET and PUT /api/outreach/writing/: the boxes of "How I write to shops", the three switches
     and the hours after which an email says sorry. PUT {"boxes": {kind: text},
     "late_after_hours"} saves what it names, all or none, and is refused when the automatic
     reply would lose the shop's link. It has the waiting drafts of each changed box written
@@ -247,6 +275,7 @@ def _writing() -> dict[str, Any]:
     return {
         "boxes": {kind: writing.writing_rules(kind).text for kind in WritingRules.Kind},
         "automatic_reply_on": row.automatic_reply_on_since is not None,
+        "automatic_follow_ups_on": row.automatic_follow_ups_on_since is not None,
         "ad_by_itself_on": row.automatic_ads_on_since is not None,
         "late_after_hours": row.late_after_hours,
     }
@@ -273,6 +302,22 @@ class AutomaticReply(APIView):
         if on != (row.automatic_reply_on_since is not None):
             row.automatic_reply_on_since = timezone.now() if on else None
             row.save(update_fields=["automatic_reply_on_since"])
+        return Response({"on": on})
+
+
+class AutomaticFollowUps(APIView):
+    """POST /api/outreach/automatic-follow-ups/ {"on": true|false}: the switch of the follow-ups
+    that go by themselves (automatic_follow_up.py), for the whole app. A shop whose video was
+    emailed before it was turned on gets none by itself."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def post(self, request: Request) -> Response:
+        on = _on_or_off(request)
+        row = OutreachSettings.current()
+        if on != (row.automatic_follow_ups_on_since is not None):
+            row.automatic_follow_ups_on_since = timezone.now() if on else None
+            row.save(update_fields=["automatic_follow_ups_on_since"])
         return Response({"on": on})
 
 

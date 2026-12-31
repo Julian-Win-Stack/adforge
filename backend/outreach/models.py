@@ -12,7 +12,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import Q, QuerySet
-from django.db.models.functions import Lower
+from django.db.models.functions import Lower, Now
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
 
@@ -60,6 +60,14 @@ class Mailbox(models.Model):
         blank=True,
         editable=False,
         help_text="When all of its mail had been searched for outreach threads. Blank: not yet.",
+    )
+    # Gmail only (gmail.py, "Replies outside their thread").
+    replies_searched_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="When its mail was last searched for shops' replies in Gmail threads of their "
+        "own. Blank: never.",
     )
     sender_name = models.CharField(
         max_length=200, blank=True, help_text="The name his emails from this Gmail account carry."
@@ -131,7 +139,10 @@ class OutreachThread(models.Model):
         max_length=300, blank=True, help_text="The rough product name in Julian's first email."
     )
     open_url = models.URLField(
-        max_length=1000, blank=True, help_text="Where Open thread goes: Instantly or Gmail."
+        max_length=1000,
+        blank=True,
+        help_text="Where Open thread goes: Instantly, or the Gmail thread with "
+        "the shop's newest email.",
     )
     subject = models.CharField(
         max_length=998, blank=True, help_text="A reply goes out under the same subject."
@@ -142,6 +153,23 @@ class OutreachThread(models.Model):
     )
     auto_replied_at = models.DateTimeField(
         null=True, blank=True, help_text="When the automatic reply went. Blank: it never did."
+    )
+    time_zone = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="The shop's time zone (shop_time.py). Blank: not looked up yet, or not known.",
+    )
+    time_zone_tries = models.PositiveSmallIntegerField(
+        default=0,
+        db_default=0,
+        editable=False,
+        help_text="How many times in a row its store didn't answer when asked. 0: it did, or "
+        "the time zone is settled without it.",
+    )
+    time_zone_looked_at = models.DateTimeField(
+        null=True, blank=True, editable=False, help_text="When its time zone was looked up."
     )
 
     class Meta:
@@ -155,6 +183,31 @@ class OutreachThread(models.Model):
         return self.shop_name or self.shop_email
 
 
+class SideThread(models.Model):
+    """Another Gmail thread of the same conversation: a helpdesk's answer doesn't say which email
+    it answers, so Gmail puts it in a thread of its own. Its emails are kept in the shop's
+    OutreachThread, and an answer to one of them goes out in this one."""
+
+    mailbox = models.ForeignKey(Mailbox, on_delete=models.PROTECT, related_name="side_threads")
+    external_id = models.CharField(max_length=255, help_text="The thread's own id in Gmail.")
+    thread = models.ForeignKey(
+        OutreachThread, on_delete=models.CASCADE, related_name="side_threads"
+    )
+    subject = models.CharField(
+        max_length=998, blank=True, help_text="An answer in it goes out under this subject."
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["mailbox", "external_id"], name="one_side_thread_per_external_id"
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.thread}, {self.subject}"
+
+
 class OutreachMessage(models.Model):
     """One email of an outreach thread."""
 
@@ -165,6 +218,14 @@ class OutreachMessage(models.Model):
     thread = models.ForeignKey(OutreachThread, on_delete=models.CASCADE, related_name="messages")
     external_id = models.CharField(
         max_length=998, help_text="The email's own id in Instantly, or its Message-ID."
+    )
+    side_thread = models.ForeignKey(
+        SideThread,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="messages",
+        help_text="The other Gmail thread it sits in. Blank: the thread's own.",
     )
     sender = models.CharField(max_length=10, choices=Sender.choices)
     text = models.TextField(blank=True)
@@ -212,6 +273,13 @@ class OutreachMessage(models.Model):
     )
     letter_says = models.CharField(
         max_length=300, blank=True, help_text="The words of that answer in the follow-up."
+    )
+    links_checked_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="Julian's only: when it was looked through for another shop's link "
+        "(wrong_links.py).",
     )
 
     class Meta:
@@ -304,6 +372,18 @@ class ShopLink(models.Model):
     switched_off_at = models.DateTimeField(
         null=True, blank=True, help_text="When staff switched it off. Blank while it works."
     )
+    # Staff lock it after it was emailed to another shop (link_lock.py, ADR 0067).
+    locked_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Since when it asks for the shop's email before it opens. Blank: it doesn't.",
+    )
+    lock_from = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When it was first emailed to another shop. A browser that opened it before "
+        "then still gets in while it is locked.",
+    )
 
     def __str__(self) -> str:
         return self.shop_name
@@ -318,6 +398,45 @@ class ShopLink(models.Model):
         """The account is a typed email's, and that email's owner has since set a password: only
         an invite or a reset link mailed there can. It is theirs now, not the link's."""
         return self.email_typed and self.account is not None and self.account.has_usable_password()
+
+
+class WrongLink(models.Model):
+    """One shop's link found in Julian's email to another (wrong_links.py): the shop's own link,
+    or a video of its chat. It is a line on To send until he dismisses it."""
+
+    message = models.ForeignKey(
+        OutreachMessage, on_delete=models.CASCADE, related_name="wrong_links"
+    )
+    # One of the two.
+    shop_link = models.ForeignKey(
+        ShopLink, on_delete=models.CASCADE, null=True, blank=True, related_name="wrong_links"
+    )
+    shared_video = models.ForeignKey(
+        "chat.SharedVideo", on_delete=models.CASCADE, null=True, blank=True, related_name="+"
+    )
+    shop = models.CharField(max_length=254, help_text="The shop the link belongs to.")
+    found_at = models.DateTimeField(default=timezone.now)
+    dismissed_at = models.DateTimeField(
+        null=True, blank=True, help_text="When staff took its line off To send."
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["message", "shop_link"], name="one_wrong_shop_link_per_email"
+            ),
+            models.UniqueConstraint(
+                fields=["message", "shared_video"], name="one_wrong_video_per_email"
+            ),
+            models.CheckConstraint(
+                condition=Q(shop_link=None, shared_video__isnull=False)
+                | Q(shop_link__isnull=False, shared_video=None),
+                name="wrong_link_is_one_kind",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"The link of {self.shop}, sent to {self.message.thread}"
 
 
 class ShopChat(models.Model):
@@ -370,6 +489,9 @@ class Draft(models.Model):
         WAITING = "waiting", "Waiting"
         SENT = "sent", "Sent"
         SKIPPED = "skipped", "Skipped"
+        # A video email in Julian's own words whose chat isn't ready now. It waits again once
+        # the same chat is (drafts.py:_start_video).
+        PUT_AWAY = "put_away", "Put away"
 
     thread = models.ForeignKey(OutreachThread, on_delete=models.CASCADE, related_name="drafts")
     kind = models.CharField(max_length=20, choices=Kind.choices)
@@ -377,6 +499,11 @@ class Draft(models.Model):
     state = models.CharField(max_length=10, choices=State.choices, default=State.WAITING)
     made_at = models.DateTimeField(default=timezone.now)
     sent_at = models.DateTimeField(null=True, blank=True)
+    automatic = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="AdForge sent it by itself (automatic_follow_up.py), with no press of Send.",
+    )
     sessions = models.ManyToManyField(
         "chat.Session",
         blank=True,
@@ -552,9 +679,29 @@ class AutomaticAd(models.Model):
         ).exclude(session__staff_note__statuses__isnull=False)
 
 
+class LoweredInbox(models.Model):
+    """An Instantly inbox whose campaigns got a lower daily limit for one day (inbox_limits.py).
+    Kept from before Instantly is asked until the old limit is back."""
+
+    inbox = models.EmailField(unique=True)
+    day = models.DateField(help_text="The day it is lowered for, Pacific.")
+    usual = models.PositiveIntegerField(
+        null=True, help_text="The limit to put back. Blank: it had none."
+    )
+    limit = models.PositiveIntegerField(
+        null=True, help_text="The limit Instantly has, as far as we know."
+    )
+    asked_for = models.PositiveIntegerField(
+        null=True, help_text="The limit asked for, until Instantly says it took it."
+    )
+
+    def __str__(self) -> str:
+        return f"{self.inbox}: {self.limit}, usually {self.usual}"
+
+
 class OutreachSettings(models.Model):
-    """The switches of what AdForge does by itself, each off until Julian turns it on, and his
-    number of hours for a late email. One row, read through current(); no deploy changes it."""
+    """The switches of what AdForge does by itself, and Julian's number of hours for a late
+    email. One row, read through current(); no deploy changes it."""
 
     automatic_reply_on_since = models.DateTimeField(
         null=True,
@@ -576,10 +723,26 @@ class OutreachSettings(models.Model):
         related_name="+",
         help_text="Who turned it on: the ads' chats are theirs.",
     )
+    # On from the day it was built (Julian, Dec 30 2026), unlike the two above.
+    automatic_follow_ups_on_since = models.DateTimeField(
+        null=True,
+        blank=True,
+        default=timezone.now,
+        db_default=Now(),
+        help_text="When the automatic follow-up was turned on. Blank: it is off. A shop whose "
+        "video was emailed before this time gets none by itself.",
+    )
     late_after_hours = models.PositiveSmallIntegerField(
         default=24,
         validators=[MinValueValidator(1), MaxValueValidator(720)],
         help_text="An email to a shop that has waited more hours than this says sorry.",
+    )
+    links_checked_from = models.DateTimeField(
+        default=timezone.now,
+        db_default=Now(),
+        editable=False,
+        help_text="Julian's emails from before then are not looked through for another shop's "
+        "link: when that began.",
     )
 
     class Meta:

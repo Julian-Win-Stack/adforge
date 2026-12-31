@@ -184,6 +184,8 @@ export type Message = {
   text_after_passages?: string;
   fixes?: MessageFixes | null;
   created_at: string;
+  /** Told to staff only: the email of the staff account that wrote it in a shop's chat. */
+  written_by?: string;
   attachments: Attachment[];
   step: SceneStep | null;
   /** A note the message suggests for a scene's card, as when the check of a fix found the
@@ -215,6 +217,9 @@ export type Message = {
   /** True on code's notice that the free ad limit stopped an ad (spec #1535): the stop box
    * shows under it while no ad can start in the chat. */
   wants_more_ads?: boolean;
+  /** Another product the message is about, shown with the button that opens its chat; null on
+   * any other message. */
+  other_product?: OtherProduct | null;
   /** The plan card the producer's message shows (backend agents/plan_card.py:shown), as it
    * stood when the message was read; null on any other message. */
   plan_card?: PlanCard | null;
@@ -224,6 +229,20 @@ export type Message = {
   sending_now?: boolean;
   /** The saved answer on a message that closes a card, even when the card was polled earlier. */
   plan_card_answer?: PlanCard["answer"];
+};
+
+/** Another product asked about in a chat (backend chat/models.py:OtherProduct). */
+export type OtherProduct = {
+  id: number;
+  /** Blank when its page gave none. */
+  name: string;
+  /** The link of its page's photo, or "". */
+  photo: string;
+  link: string;
+  /** It is this chat's own product: the chat is full, so it carries on in a new one. */
+  full_chat: boolean;
+  /** Its chat's id once that is open. */
+  opened: string | null;
 };
 
 export type PassageReply = { message: number; text: string; comment: string };
@@ -993,6 +1012,12 @@ export type Person = {
   asked_at: string | null;
   /** Its founding offer card; absent for an account that never had one. */
   card?: PaymentCard | null;
+  /** Dollars it pays for the founding offer: its card's price once it has one, else the price
+   * staff set for it alone (`own_price`, null when none), else everyone's (`normal_price`).
+   * All three are absent while the offer is off. */
+  price?: number;
+  own_price?: number | null;
+  normal_price?: number;
   /** A note on the last action, such as a removal Stripe didn't answer. */
   detail?: string;
 };
@@ -1040,6 +1065,12 @@ export async function removeCard(id: number): Promise<Person> {
 /** Staff change an account's free ads by 1, up or down (ticket #1988). */
 export async function changeFreeAds(id: number, by: 1 | -1): Promise<Person> {
   const response = await apiFetch(`/api/auth/people/${id}/free-ads/`, jsonRequest("POST", { by }));
+  return readJson<Person>(response);
+}
+
+/** Staff give an account a price of its own, or with null everyone's price again. */
+export async function setPrice(id: number, price: number | null): Promise<Person> {
+  const response = await apiFetch(`/api/auth/people/${id}/price/`, jsonRequest("POST", { price }));
   return readJson<Person>(response);
 }
 
@@ -1155,9 +1186,13 @@ export async function saveOffer(
   return readJson<Offer>(response);
 }
 
-/** The Terms anyone can read, with no sign-in: filled, with when they were last updated. */
-export async function readTerms(): Promise<{ text: string; updated_at: string }> {
-  return readJson<{ text: string; updated_at: string }>(await fetch("/api/auth/terms/"));
+/** The Terms anyone can read, with no sign-in: filled, with when they were last updated.
+ * `price` is the signed price in the link of the offer box they were opened from. */
+export async function readTerms(
+  price: string | null,
+): Promise<{ text: string; updated_at: string }> {
+  const query = price ? `?price=${encodeURIComponent(price)}` : "";
+  return readJson<{ text: string; updated_at: string }>(await fetch(`/api/auth/terms/${query}`));
 }
 
 function shareAddress(sessionId: string, message: number, position: number): string {
@@ -1308,12 +1343,14 @@ export type ShopLinkPage = {
 
 /** What opening a shop's own link gives: its page, the account it signed this browser into,
  * a word to staff, who stay staff, the way to sign in once the account is its email's owner's,
- * or a link that is off. */
+ * a locked link's ask for the shop's email (`detail` says the last one was wrong), or a link
+ * that is off. */
 export type ShopLinkAnswer =
   | ShopLinkPage
   | { state: "in"; account: Account; session: string | null }
   | { state: "staff"; detail: string }
   | { state: "sign_in"; detail: string }
+  | { state: "locked"; detail: string }
   | { state: "off" };
 
 /** The email typed on a shop's own page has an account that page can't open. */
@@ -1342,16 +1379,22 @@ async function shopLinkJson<T>(response: Response): Promise<T | null> {
   return readJson<T>(response);
 }
 
-/** Says this browser opened a shop's own link; once the shop has started, that signs it in. */
-export async function openShopLink(token: string, viewer: string): Promise<ShopLinkAnswer> {
-  const response = await apiFetch(shopLinkUrl(token, "open/"), jsonRequest("POST", { viewer }));
+/** Says this browser opened a shop's own link; once the shop has started, that signs it in.
+ * `email` is what was typed on a locked one. */
+export async function openShopLink(
+  token: string,
+  viewer: string,
+  email?: string,
+): Promise<ShopLinkAnswer> {
+  const body = email === undefined ? { viewer } : { viewer, email };
+  const response = await apiFetch(shopLinkUrl(token, "open/"), jsonRequest("POST", body));
   return (await shopLinkJson<ShopLinkAnswer>(response)) ?? { state: "off" };
 }
 
-/** The product as a shop's own link has it now, or null when its page is over (started, or
- * switched off). */
+/** The product as a shop's own link has it now, or null when its page is over (started, locked
+ * or switched off). */
 export async function readShopLink(token: string): Promise<ShopLinkPage["product"] | null> {
-  const page = await shopLinkJson<ShopLinkPage | { state: "started" }>(
+  const page = await shopLinkJson<ShopLinkPage | { state: "started" | "locked" }>(
     await fetch(shopLinkUrl(token)),
   );
   return page?.state === "ready" ? page.product : null;
@@ -2056,6 +2099,18 @@ export async function pauseSession(sessionId: string): Promise<void> {
   );
 }
 
+/** Open the chat of another product shown in this one, and say which chat it is. Refused, with
+ * the reason, when it can't start now. */
+export async function openOtherProduct(sessionId: string, product: number): Promise<string> {
+  const opened = await readJson<{ session: string }>(
+    await apiFetch(
+      `/api/sessions/${sessionId}/other-products/${product}/open/`,
+      jsonRequest("POST", {}),
+    ),
+  );
+  return opened.session;
+}
+
 /** Make a copy (#566): a new session holding everything this one does, so notes can be tried
  * on the copy while this one stays as it was. Refused, with the reason, while anything in it
  * is still being made. */
@@ -2198,18 +2253,16 @@ export async function saveStaffNote(
   );
 }
 
-/** A staff account's private note on one spot of an ad (spec #1974): one scene of one finished
- * video (`version`), or the whole ad (`scene` null); `version` is null for an ad with no
- * video yet. Neither the shop owner nor the agent ever sees it. */
+/** Staff's one private note on a chat's ads (spec #1974), by the chat's id. `ad`, `version`,
+ * `stamp` and the links are those of the video on screen at the last typing: `version` is null
+ * for an ad with no video yet, `ad` too when that isn't known. Neither the shop owner nor the
+ * agent ever sees it. */
 export type DevNote = {
-  id: number;
+  id: string;
   machine: string;
-  chat: { id: string | null; name: string; owner_email: string | null };
-  ad: number;
+  chat: { id: string; name: string; owner_email: string | null };
+  ad: number | null;
   version: number | null;
-  scene: number | null;
-  start: number | null;
-  end: number | null;
   text: string;
   created_at: string;
   updated_at: string;
@@ -2217,40 +2270,41 @@ export type DevNote = {
   links: { page: string; chat: string; video: string; clip: string; picture: string };
 };
 
-/** Which note: the ad, its finished video's version (null before one) and the scene as that
- * video numbers it (null for the whole ad). */
-export type DevNoteSpot = { ad: number; version: number | null; scene: number | null };
+/** An ad and one of its finished videos (null before one): what was on screen when a dev note
+ * was typed, and what a dev note's chat link opens. */
+export type AdOnScreen = { ad: number; version: number | null };
 
-export async function listChatDevNotes(sessionId: string): Promise<DevNote[]> {
-  return readJson<DevNote[]>(await apiFetch(`/api/sessions/${sessionId}/dev-notes/`));
+export async function getChatDevNote(sessionId: string): Promise<DevNote | null> {
+  const response = await apiFetch(`/api/sessions/${sessionId}/dev-note/`);
+  return (await readJson<{ note?: DevNote | null }>(response)).note ?? null;
 }
 
-/** Saves one spot's note, made the first time; blank text leaves the lists. */
-export async function saveDevNote(
+/** Saves the chat's note, made the first time; blank text leaves the list. */
+export async function saveChatDevNote(
   sessionId: string,
-  spot: DevNoteSpot,
   text: string,
+  onScreen: AdOnScreen,
   { keepalive = false } = {},
 ): Promise<DevNote> {
-  return readJson<DevNote>(
-    await apiFetch(`/api/sessions/${sessionId}/dev-notes/`, {
-      ...jsonRequest("PUT", { ...spot, text }),
-      keepalive,
-    }),
-  );
+  const response = await apiFetch(`/api/sessions/${sessionId}/dev-note/`, {
+    ...jsonRequest("PUT", { ...onScreen, text }),
+    keepalive,
+  });
+  return (await readJson<{ note: DevNote }>(response)).note;
 }
 
-/** Every dev note with text on this machine, newest first. */
+/** Every chat's dev note with text on this machine, newest first. */
 export async function listDevNotes(): Promise<DevNote[]> {
   return readJson<DevNote[]>(await apiFetch("/api/dev-notes/"));
 }
 
-export async function getDevNote(id: number): Promise<DevNote> {
+/** One note, by its chat's id or, from an old link, its number from before each chat had one. */
+export async function getDevNote(id: string): Promise<DevNote> {
   return readJson<DevNote>(await apiFetch(`/api/dev-notes/${id}/`));
 }
 
 /** Removes a dev note for good, its link with it. A note already gone counts as deleted. */
-export async function deleteDevNote(id: number): Promise<void> {
+export async function deleteDevNote(id: string): Promise<void> {
   const response = await apiFetch(`/api/dev-notes/${id}/`, { method: "DELETE" });
   if (!response.ok && response.status !== 404) await refused(response);
   window.dispatchEvent(new CustomEvent(DEV_NOTE_DELETED, { detail: id }));

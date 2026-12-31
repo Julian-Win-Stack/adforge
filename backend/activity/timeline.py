@@ -34,7 +34,8 @@ from accounts.models import (
     PendingSignUp,
     SignUpLink,
 )
-from chat.models import Attachment, Message, Session, SharedVideo
+from chat import messages
+from chat.models import Attachment, Message, OtherProduct, Session, SharedVideo
 from chat.sharing import watch_link
 from jobs.models import Job, OwnerQuestion, PlanCard, ProducedItem
 from outreach import sorting
@@ -379,8 +380,9 @@ def people(users: Iterable[User] | None = None, *, now: datetime | None = None) 
     ):
         facts[owner].chats += 1
         facts[owner].acts += [(created, created)] + ([(deleted, deleted)] if deleted else [])
+    # One staff wrote in the shop's chat is not the shop's.
     for owner, created, sent_now in Message.objects.filter(
-        session__owner__in=ids, role=Message.Role.USER
+        messages.not_by_staff(), session__owner__in=ids, role=Message.Role.USER
     ).values_list("session__owner_id", "created_at", "sent_now_at"):
         facts[owner].saw("first_message", created)
         facts[owner].seen.append((created, created))
@@ -467,7 +469,7 @@ def people(users: Iterable[User] | None = None, *, now: datetime | None = None) 
                     else None
                 ),
                 last_seen_at=max((end for _, end in mine.seen), default=None),
-                on_now=newest is not None and _live(newest, now),
+                on_now=newest is not None and is_live(newest, now),
                 device=newest.device if newest else None,
                 visits=mine.visits,
                 days=len({start.date() for start, _ in mine.seen}),
@@ -482,7 +484,7 @@ def people(users: Iterable[User] | None = None, *, now: datetime | None = None) 
     return found
 
 
-def _live(visit: Visit, now: datetime) -> bool:
+def is_live(visit: Visit, now: datetime) -> bool:
     return visit.ended_at is None and visit.last_seen_at >= now - LIVE
 
 
@@ -611,9 +613,7 @@ def person_timeline(
     return {
         "person": person.as_json(),
         "more": more,
-        "videos": [
-            one | {"session": _chat_json(chats.get(one["session"]))} for one in story.videos
-        ],
+        "videos": [one | {"session": chat_json(chats.get(one["session"]))} for one in story.videos],
         "sittings": story.sittings,
         "notes": story.notes,
         "rows": [
@@ -627,6 +627,30 @@ type _Gap = dict[str, Any] | None
 
 
 @dataclass
+class Gathered:
+    """All that is known of one person in the app, before any of it is folded."""
+
+    person: Person
+    chats: dict[uuid.UUID, Session]
+    # In time order.
+    visits: list[Visit]
+    lines: list[Line]
+    # The page loads that say why they leave the screen, and those with a screen recording.
+    told: set[str]
+    recorded_pages: set[str]
+
+    @property
+    def live(self) -> Visit | None:
+        """The visit that is open now."""
+        return newest_live(self.visits)
+
+
+def newest_live(visits: list[Visit]) -> Visit | None:
+    now = timezone.now()
+    return next((one for one in reversed(visits) if is_live(one, now)), None)
+
+
+@dataclass
 class _Story:
     """Everything told of one person besides the rows, over their whole history."""
 
@@ -637,10 +661,10 @@ class _Story:
     notes: list[str]
 
 
-def _story(
-    user: User, before: datetime | None, limit: int | None, raw: bool
-) -> tuple[Person, list[tuple[Line, _Gap]], bool, _Story]:
-    (person,) = people([user])
+def gathered(user: User, *, person: Person | None = None, raw: bool = False) -> Gathered:
+    """`person`: the account's own, when it was read already."""
+    if person is None:
+        (person,) = people([user])
     chats = {
         chat.pk: chat
         for chat in Session.objects.filter(owner=user).only(
@@ -663,21 +687,28 @@ def _story(
     if not raw:
         _presses_first(lines)
     _place_in_visits(lines, visits, recorded_pages)
+    return Gathered(person, chats, visits, lines, told, recorded_pages)
+
+
+def _story(
+    user: User, before: datetime | None, limit: int | None, raw: bool
+) -> tuple[Person, list[tuple[Line, _Gap]], bool, _Story]:
+    found = gathered(user, raw=raw)
+    lines, visits, told = found.lines, found.visits, found.told
     began = recorded_from()
-    now = timezone.now()
     spans = sittings.split(lines, visits, AWAY)
     folded = folding.folded(lines, visits, told, AWAY)
     story = _Story(
-        chats,
+        found.chats,
         spans,
         videos.told(lines),
         sittings.as_json(
             spans,
             folded,
             told=told,
-            recorded_pages=recorded_pages,
+            recorded_pages=found.recorded_pages,
             began=began,
-            live=next((one for one in reversed(visits) if _live(one, now)), None),
+            live=found.live,
         ),
         sittings.notes(lines, visits, joined=user.date_joined, began=began, away=AWAY),
     )
@@ -686,7 +717,7 @@ def _story(
     if before is not None:
         rows = [one for one in rows if one[0].at < before]
     shown = rows if limit is None else rows[-max(1, min(limit, MOST_LIMIT)) :]
-    return person, shown, len(rows) > len(shown), story
+    return found.person, shown, len(rows) > len(shown), story
 
 
 def _pages_that_tell(visits: list[Visit]) -> set[str]:
@@ -787,9 +818,9 @@ def _row_json(
         "kind": line.kind,
         "by": line.by,
         "group": line.group,
-        "label": line.label,
+        "label": line.told,
         "text": line.text,
-        "session": _chat_json(chats.get(line.session) if line.session else None),
+        "session": chat_json(chats.get(line.session) if line.session else None),
         "sitting": sitting,
         "page": line.page or None,
         "recording": {"page": line.recording, "at": line.at} if line.recording else None,
@@ -806,7 +837,7 @@ def _row_json(
     }
 
 
-def _chat_json(chat: Session | None) -> dict[str, Any] | None:
+def chat_json(chat: Session | None) -> dict[str, Any] | None:
     if chat is None:
         return None
     return {"id": str(chat.pk), "name": chat.name, "hidden": chat.deleted_at is not None}
@@ -845,7 +876,7 @@ def _text_row(line: Line) -> str:
     # A control's name is in the label already.
     told = f": “{text}”" if text and text not in line.label else ""
     tag = " (probably staff)" if line.by_staff else ""
-    return f"{pacific(line.at)}  {line.label}{told}{tag}"
+    return f"{pacific(line.at)}  {line.told}{told}{tag}"
 
 
 def _inside(spans: list[tuple[datetime, datetime]], start: datetime, end: datetime) -> float:
@@ -872,26 +903,27 @@ def _saved_lines(user: User, person: Person, chats: dict[uuid.UUID, Session]) ->
         lines.append(
             Line(person.shop_link.made_at, "shop_link_made", "staff", "Their own link was made")
         )
+    opened_by_the_app = {
+        other.opened_chat: other.name or other.link
+        for other in OtherProduct.objects.filter(app_opened=True, opened_chat__in=list(chats))
+    }
     for chat in chats.values():
-        lines.append(Line(chat.created_at, "chat_opened", "owner", "Started a chat", None, chat.pk))
+        if (product := opened_by_the_app.get(chat.pk)) is not None:
+            told = f"The app opened a new chat for another product: {product}"
+            lines.append(Line(chat.created_at, "app_opened_chat", "app", told, None, chat.pk))
+        else:
+            lines.append(
+                Line(chat.created_at, "chat_opened", "owner", "Started a chat", None, chat.pk)
+            )
         if chat.deleted_at:
             lines.append(
                 Line(chat.deleted_at, "chat_hidden", "owner", "Deleted the chat", None, chat.pk)
             )
-    said = (
-        Message.objects.filter(session__owner=user)
-        .filter(
-            Q(role=Message.Role.USER) | Q(role=Message.Role.NOTICE, level=Message.Level.PROBLEM)
-        )
-        .annotate(
-            files=Count("attachments", distinct=True),
-            fixes=Count("marked_video__fixes", distinct=True),
-        )
-        .select_related("marked_video")
-        .order_by("seq")
+    said = Message.objects.filter(session__owner=user).filter(
+        Q(role=Message.Role.USER) | Q(role=Message.Role.NOTICE, level=Message.Level.PROBLEM)
     )
-    for message in said:
-        lines += _message_lines(message)
+    for message in counted(said).order_by("seq"):
+        lines += message_lines(message)
     for session, shown in PlanCard.objects.filter(session__owner=user).values_list(
         "session_id", "created_at"
     ):
@@ -1059,10 +1091,12 @@ def _app_told_lines(user: User) -> list[Line]:
     from .ready_mail import ADS_READY  # It reads this one.
 
     lines = [
-        Line(when, "agent_said", "app", "The agent wrote", _cut(text), chat)
-        for chat, when, text in Message.objects.filter(session__owner=user, role=Message.Role.AGENT)
+        Line(when, "agent_said", "app", "The agent wrote", _cut(text), chat, message=pk)
+        for pk, chat, when, text in Message.objects.filter(
+            session__owner=user, role=Message.Role.AGENT
+        )
         .exclude(text="")
-        .values_list("session_id", "created_at", Substr("text", 1, TEXT_LIMIT))
+        .values_list("pk", "session_id", "created_at", Substr("text", 1, TEXT_LIMIT))
     ]
     for key, at in Mailed.objects.filter(user=user, kind=ADS_READY, sent=True).values_list(
         "key", "at"
@@ -1124,9 +1158,27 @@ def _post_answer_lines(user: User) -> list[Line]:
     return lines
 
 
+def counted(said: QuerySet[Message]) -> QuerySet[Message]:
+    """Messages with what `message_lines` reads of each."""
+    return said.annotate(
+        files=Count("attachments", distinct=True),
+        fixes=Count("marked_video__fixes", distinct=True),
+    ).select_related("marked_video", "sent_by")
+
+
+def message_lines(message: Any) -> list[Line]:
+    """An owner's message, by staff when staff wrote it, or a problem notice; `message` comes
+    from `counted`."""
+    lines = _message_lines(message)
+    lines[0].message = message.pk
+    if staff := messages.staff_sender(message):
+        for line in lines:
+            line.by = "staff"
+        lines[0].writer = email_of(staff)
+    return lines
+
+
 def _message_lines(message: Any) -> list[Line]:
-    """An owner's message, or a problem notice; `message` carries the `files` and `fixes`
-    it was counted with."""
     session = message.session_id
     if message.role == Message.Role.NOTICE:
         return [
@@ -1164,7 +1216,8 @@ def _message_lines(message: Any) -> list[Line]:
             message.created_at, "message", "owner", f"Sent a message{with_files}", text, session
         )
     lines = [line]
-    if message.sent_now_at:
+    # The app has a message before the first ideas read at once by itself.
+    if message.sent_now_at and not (message.send_now_cut or {}).get("by_app"):
         lines.append(
             Line(message.sent_now_at, "sent_now", "owner", "Pressed Send now", None, session)
         )
@@ -1194,7 +1247,7 @@ def _visit_lines(visits: list[Visit], told: set[str], recorded_pages: set[str]) 
                 page=one.page,
             )
         )
-        if not _live(one, now):
+        if not is_live(one, now):
             ended = sittings.end_of(one)
             says = one.page in told
             lines.append(

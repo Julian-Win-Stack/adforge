@@ -7,6 +7,8 @@ from typing import Any
 import pytest
 from django.contrib.auth.models import User
 from django.core import mail as outbox
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -21,14 +23,17 @@ from outreach import (
     letters,
     silence,
     sorting,
+    to_send_api,
     writing,
 )
 from outreach.models import (
     Draft,
     Mailbox,
     OutreachMessage,
+    OutreachSettings,
     OutreachThread,
     ShopLink,
+    ShopNote,
     WritingRules,
 )
 
@@ -690,3 +695,60 @@ def test_how_far_the_shop_watched() -> None:
     words = silence.watched_words(video)
     assert words.startswith("Watched 1 of the 2 videos ")
     assert words.endswith(", up to 0:12 of 0:22.")
+
+
+# --- One list for many shops ---
+
+
+def _a_shop_with_every_row(number: int) -> None:
+    """Five rows of one shop, with something in each place a row looks at."""
+    at = {"shop_email": f"Tom@shop{number}.example", "website": f"shop{number}.example"}
+    thread = a_thread(f"one-{number}", **at)
+    other = a_thread(f"two-{number}", shop_email=f"tom@shop{number}.example", website="")
+    session = a_chat("Ready to send", name=f"Shop {number}")
+    video = Attachment.objects.get(message__session=session)
+    link = SharedVideo.objects.create(attachment=video)
+    wrote(thread, f"Here: https://app.example/watch/{link.token}", at=timezone.now() - 4 * DAY)
+    thread.messages.exclude(text__contains="/watch/").update(at=timezone.now() - 5 * DAY)
+    played(link)
+    wrote(other, ASKED, at=timezone.now() - 3 * DAY)
+    other.messages.exclude(text=ASKED).update(at=timezone.now() - 5 * DAY)
+    letter = said(other, "B", pile="other")
+    OutreachMessage.objects.filter(pk=letter.pk).update(letter="B")
+    ShopLink.objects.create(thread=thread, shop_name="Shop", email=thread.shop_email)
+    chats.pick_shop(a_chat(name=f"Its ad {number}"), other)
+    for of_shop in (thread, other):
+        ShopNote.objects.create(thread=of_shop, text="They sell tees.")
+        Draft.objects.create(thread=of_shop, kind="asked_for", state="skipped")
+    for kind in Draft.Kind:
+        draft = Draft.objects.create(
+            thread=other if kind == "video_owed" else thread,
+            kind=kind,
+            text="" if kind in Draft.WORDLESS else "Hi",
+            videos=[{"file": video.file, "link": "x"}] if kind == "video_ready" else [],
+        )
+        draft.sessions.set([session] if kind == "video_ready" else [])
+    # Its own shop, as a follow-up is only for one that wrote nothing since.
+    silent_one = a_thread(f"three-{number}", shop_email=f"ann@quiet{number}.example", website="")
+    silent_one.messages.update(at=timezone.now() - 5 * DAY)
+    wrote(silent_one, f"https://app.example/watch/{link.token}", at=timezone.now() - 4 * DAY)
+    Draft.objects.create(thread=silent_one, kind="follow_up", text="Hi")
+
+
+def test_the_list_asks_the_database_as_often_for_many_drafts_as_for_few() -> None:
+    """195 rows took 2.4 to 2.9 s on Dec 30 2026, as each asked about 6 questions of its own."""
+
+    def asked() -> tuple[int, int]:
+        with CaptureQueriesContext(connection) as queries:
+            found = to_send_api._draft_rows()
+        assert {"Watched the video"} <= {
+            (row["known"] or {}).get("words", "")[:17] for row in found
+        }
+        return len(found), len(queries)
+
+    OutreachSettings.current()  # Its one row is made on the first read.
+    _a_shop_with_every_row(0)
+    few, questions = asked()
+    for number in range(1, 4):
+        _a_shop_with_every_row(number)
+    assert asked() == (4 * few, questions)

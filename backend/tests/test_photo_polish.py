@@ -1,9 +1,11 @@
 """Polishing retains the fitted source and gets the design from the clearest real photos."""
 
 from collections.abc import Sequence
+from typing import Any
 
 import pytest
 from django.db import transaction
+from pytest_django import Settings
 
 from adforge import file_store
 from adforge.retry import OutsideServiceDown
@@ -11,6 +13,7 @@ from agents.models import ToolCall
 from agents.one_agent_scenes import polished_not_filmed
 from agents.scene_agent.real_product_again import holds_own_photo
 from chat.models import Session
+from gateway import service_limits
 from gateway.fake import FakeModel
 from gateway.gateway import charged_to
 from gateway.models import ModelCall
@@ -20,7 +23,7 @@ from jobs.library import LibraryEntry, PagePhoto, entry
 from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
 from jobs.photo_quality import PhotoMeasure
 
-from .conftest import photo, picture
+from .conftest import WorkerStopped, photo, picture
 
 
 @pytest.mark.parametrize(("width", "expected"), [(498, 249), (500, 250)])
@@ -242,3 +245,41 @@ def test_only_the_newest_unfilmed_polish_is_told_again_before_film() -> None:
         version=3,
     )
     assert polished_not_filmed(job) == ""
+
+
+@pytest.mark.django_db
+def test_a_polish_stopped_after_azure_refused_it_is_asked_for_again(
+    session_id: str, fake_model: FakeModel, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings.AZURE_PICTURES_KEY = "azure-key"
+    settings.AZURE_PICTURES_BASE_URL = "https://ours.openai.azure.com/openai/v1/"
+    session = Session.objects.get(pk=session_id)
+    product = Product.objects.create(session=session, product_name="Mug")
+    job = Job.objects.create(session=session, product=product)
+    item = _picture(job, 1, failed=True)
+    monkeypatch.setattr(
+        photo_quality, "measure_file", lambda *_: PhotoMeasure(500, 500, 500, 500, 1)
+    )
+    fake_model.respond(
+        product_look.BOX_PURPOSE, {"box": {"left": 0, "right": 1, "top": 0, "bottom": 1}}
+    )
+    take_place = service_limits.azure_picture_model
+    places: list[None] = []
+
+    def place(*args: Any, **kwargs: Any) -> str | None:
+        places.append(None)
+        if len(places) == 2:
+            raise WorkerStopped
+        return take_place(*args, **kwargs)
+
+    monkeypatch.setattr(service_limits, "azure_picture_model", place)
+    fake_model.respond(photo_polish.PURPOSE, BlockedBySafetyFilter("refused"))
+    step = _step(job, session)
+    fitted = file_store.save("fitted.png", picture(100, 200, (180, 120, 90)))
+
+    with charged_to(step.tool_call, save_picture_intent=True):
+        with pytest.raises(WorkerStopped):
+            photo_polish.polish(step, fitted, item)
+        shot = photo_polish.polish(step, fitted, item)
+
+    assert shot.file != fitted

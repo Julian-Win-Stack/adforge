@@ -10,6 +10,7 @@ import {
   payLinkFor,
   removeCard,
   removeWaitingCard,
+  setPrice,
   type CardTotals,
   type ChargePreview,
   type PaymentCard,
@@ -85,6 +86,13 @@ export function freeAdsLine(person: Person): string {
   return `${ads} · ${person.free_used} used`;
 }
 
+/** A row's price for the founding offer, or null while the offer is off. */
+export function priceLine(person: Person): string | null {
+  if (person.price === undefined) return null;
+  const own = person.own_price != null && person.own_price === person.price;
+  return `Price ${dollars(person.price)}${own ? " · only for this shop" : ""}`;
+}
+
 function day(at: string): string {
   return new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
@@ -123,6 +131,53 @@ export function chargeQuestion(preview: ChargePreview): string {
   return `Charge ${cards}, ${dollars(preview.total_usd)} in all? Each is charged once, now.`;
 }
 
+/** The step behind a row's Change price: a price for this shop alone, or everyone's again. */
+function PriceForm({
+  person,
+  busy,
+  onSave,
+  onCancel,
+}: {
+  person: Person;
+  busy: boolean;
+  onSave: (price: number | null) => void;
+  onCancel: () => void;
+}) {
+  const [typed, setTyped] = useState(String(person.own_price ?? person.price));
+  const price = /^\d+$/.test(typed.trim()) ? Number(typed) : 0;
+  return (
+    <form
+      className="people-price-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (price > 0 && !busy) onSave(price);
+      }}
+    >
+      <label className="people-confirm people-price-field">
+        Price for this shop ($)
+        <input
+          inputMode="numeric"
+          className="staff-search"
+          autoFocus
+          value={typed}
+          onChange={(event) => setTyped(event.target.value)}
+        />
+      </label>
+      <button type="submit" className="text-button primary" disabled={busy || price === 0}>
+        Save
+      </button>
+      {person.own_price != null && (
+        <button type="button" className="text-button" disabled={busy} onClick={() => onSave(null)}>
+          Back to {dollars(person.normal_price ?? 0)}
+        </button>
+      )}
+      <button type="button" className="text-button" onClick={onCancel}>
+        Cancel
+      </button>
+    </form>
+  );
+}
+
 /** Staff only (spec #1535): every account that is not staff, those that asked for more ads
  * first, with what each has made and cost, and its free ads with a minus and a plus. */
 export function PeopleDialog({
@@ -144,6 +199,8 @@ export function PeopleDialog({
   const [waitingNote, setWaitingNote] = useState<string | null>(null);
   // The row whose Remove card waits for its confirm.
   const [confirming, setConfirming] = useState<number | null>(null);
+  // The row whose Change price is open.
+  const [pricing, setPricing] = useState<number | null>(null);
   const [notes, setNotes] = useState<Record<number, string>>({});
   // Charge the cards (spec #1544): what a press charges, null while the offer is off.
   const [preview, setPreview] = useState<ChargePreview | null>(null);
@@ -266,6 +323,23 @@ export function PeopleDialog({
       setConfirming(null);
       if (row.detail) setNotes((all) => ({ ...all, [row.id]: row.detail as string }));
       setTotals(await cardTotals().catch(() => null));
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "That didn't go through. Try again.");
+    } finally {
+      setAdding(null);
+    }
+  }
+
+  async function savePrice(person: Person, price: number | null) {
+    if (adding !== null) return;
+    setAdding(person.id);
+    setError(null);
+    try {
+      const row = await setPrice(person.id, price);
+      setPeople((all) => all?.map((one) => (one.id === row.id ? row : one)) ?? all);
+      setPricing(null);
+      // The confirm of Charge the cards names the total.
+      setPreview(await chargePreview().catch(() => preview));
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "That didn't go through. Try again.");
     } finally {
@@ -468,6 +542,7 @@ export function PeopleDialog({
                       {cardLine(person.card)}
                     </span>
                   )}
+                  {priceLine(person) && <span className="people-numbers">{priceLine(person)}</span>}
                   {notes[person.id] && <span className="people-numbers">{notes[person.id]}</span>}
                   <button
                     type="button"
@@ -478,9 +553,16 @@ export function PeopleDialog({
                   </button>
                 </div>
                 <div
-                  className={`people-row-actions${confirming === person.id ? " people-row-confirm" : ""}`}
+                  className={`people-row-actions${confirming === person.id || pricing === person.id ? " people-row-confirm" : ""}`}
                 >
-                  {confirming === person.id ? (
+                  {pricing === person.id ? (
+                    <PriceForm
+                      person={person}
+                      busy={adding !== null}
+                      onSave={(price) => void savePrice(person, price)}
+                      onCancel={() => setPricing(null)}
+                    />
+                  ) : confirming === person.id ? (
                     <>
                       <span className="people-confirm">Remove this card? It won't be charged.</span>
                       <button
@@ -509,6 +591,16 @@ export function PeopleDialog({
                           onClick={() => setConfirming(person.id)}
                         >
                           Remove card
+                        </button>
+                      )}
+                      {person.price !== undefined && person.card?.state !== "paid" && (
+                        <button
+                          type="button"
+                          className="text-button"
+                          disabled={adding !== null}
+                          onClick={() => setPricing(person.id)}
+                        >
+                          Change price
                         </button>
                       )}
                       <CopyPayLink email={person.email} />

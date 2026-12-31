@@ -16,11 +16,13 @@ from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
 from adforge import file_store
+from agents.beat_note import BEATS_NOTE
 from agents.models import ToolCall
 from gateway.fake import FakeModel
 from gateway.fal_adapter import FalProvider
 from gateway.models import ModelCall
 from jobs.assembly import seconds_of
+from jobs.clothes_ad import CLOTHES_AD, LONGER_SHOTS
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.notices import BEATS_NOT_FOUND, warnings_for_ad
 from jobs.work import music_prompt
@@ -28,6 +30,7 @@ from jobs.work import music_prompt
 from .conftest import (
     REVIEW_FIRST_AD,
     ScriptedProducer,
+    given_to_the_producer,
     handoffs,
     loudness,
     recorded,
@@ -36,6 +39,8 @@ from .conftest import (
 )
 from .test_assembly import clip, generate, music
 from .test_write_plan import MIXED_SCENES, free_scene_from, plan, write_through_chat
+
+BEATS_OPENING = BEATS_NOTE.split("{beats}")[0]
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -354,6 +359,12 @@ def test_a_short_saved_track_still_plays_to_the_end_of_a_music_only_ad(
     for scene, seconds in zip(job.scenes.order_by("number"), (4, 5), strict=True):
         source = clip(tmp_path, f"made-{scene.number}", seconds=seconds)
         _finished_clip(scene, source, seconds, last_word=0.9)
+    # A clothes ad: its beats are told before it is joined, with no cut windows set (#2163).
+    job.chosen_plan = {
+        **(job.chosen_plan or {}),
+        "idea": {"story_shape": CLOTHES_AD, LONGER_SHOTS: True},
+    }
+    job.save(update_fields=["chosen_plan"])
     # The saved track is kept for the ad's 13 seconds of music (two clips filmed at 4 and 5 s
     # and the end card), but its file plays only 11.
     track = fake_model.compose(model="fake", prompt="Evening jazz trio", seconds=11)
@@ -368,6 +379,12 @@ def test_a_short_saved_track_still_plays_to_the_end_of_a_music_only_ad(
     producer.told("Make the music", ("create_music", {}), "I have the track.")
     producer.told("Put it together", ("assemble_ad", {}), "Here's your ad.")
 
+    given = given_to_the_producer(len(fake_model.turns_taken))
+    [note] = [n for n, item in enumerate(given) if BEATS_OPENING in item.get("text", "")]
+    [joined] = [
+        n for n, item in enumerate(given) if item.get("result") == results_of("assemble_ad")[0]
+    ]
+    assert note < joined
     ad = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
     assert [cut["end"] for cut in ad.cuts] == [4, 9]
     assert ad.seconds == pytest.approx(12.4, abs=0.04)

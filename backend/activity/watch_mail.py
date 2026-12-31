@@ -1,7 +1,8 @@
 """Watch emails (spec #1971, ticket #1973): one email to staff shortly after someone plays a
-shared video, downloads it, presses play and it never starts, or it fails to load, so the app
-owner can write to the shop while it is looking. An open alone never mails: link scanners
-open links too. Nothing a shop or viewer sees changes.
+shared video, downloads it, presses Download and is asked for a card, opens the card page,
+presses play and it never starts, or it fails to load, so the app owner can write to the shop
+while it is looking. An open alone never mails: link scanners open links too. Nothing a shop or
+viewer sees changes.
 
 `send_due` runs every minute from Celery beat (activity/tasks.py). Per chat, the rows not yet
 mailed are due once the viewer went quiet (QUIET since the chat's newest shared row) or the
@@ -40,7 +41,12 @@ MAILED_KINDS = (
     Row.Kind.SHARED_DOWNLOAD,
     Row.Kind.SHARED_PRESSED,
     Row.Kind.SHARED_FAILED,
+    Row.Kind.SHARED_LOCKED,
+    Row.Kind.SHARED_CARD,
 )
+# These two began to mail later than the others: only rows from after that count.
+_LATER_KINDS = {Row.Kind.SHARED_LOCKED, Row.Kind.SHARED_CARD}
+_LATER_FROM = "watched_card_from"
 _SUBJECT_NAME = 60
 
 
@@ -87,6 +93,7 @@ def _due(now: datetime, *, every: bool = False) -> list[tuple[Session, list[Row]
     chat, the rows to list (staff's own and presses that did start left out) and the newest
     row read."""
     up_to = _mailed_up_to()
+    later_from = _later_kinds_from(now)
     recent = list(
         Row.objects.filter(
             kind__in=timeline.SHARED_KINDS,
@@ -114,7 +121,7 @@ def _due(now: datetime, *, every: bool = False) -> list[tuple[Session, list[Row]
     found = []
     for chat_id, rows in by_chat.items():
         after = up_to.get(chat_id, 0)
-        waiting = [row for row in rows if row.kind in MAILED_KINDS and row.pk > after]
+        waiting = [row for row in rows if _mails(row, later_from) and row.pk > after]
         if not waiting:
             continue
         played = timeline.started(rows)
@@ -128,6 +135,16 @@ def _due(now: datetime, *, every: bool = False) -> list[tuple[Session, list[Row]
         if quiet or waited or every:
             found.append((rows[0].session, listed, max(row.pk for row in waiting)))
     return found  # type: ignore[return-value]
+
+
+def _later_kinds_from(now: datetime) -> datetime:
+    """From when the kinds of _LATER_KINDS mail: the first run that knew them."""
+    stuck_alerts.claim(None, _LATER_FROM, "", sent=False, now=now)
+    return Mailed.objects.get(user=None, kind=_LATER_FROM).at
+
+
+def _mails(row: Row, later_from: datetime) -> bool:
+    return row.kind in MAILED_KINDS and (row.kind not in _LATER_KINDS or row.at > later_from)
 
 
 def _last_report(row: Row) -> datetime:

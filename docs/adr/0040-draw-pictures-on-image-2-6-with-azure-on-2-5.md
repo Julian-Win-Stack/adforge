@@ -1,5 +1,8 @@
 # Draw pictures on gpt-image-2.6-sunburst, with Azure's money fallback on 2.5
 
+Replaced in part by [ADR 0071](0071-draw-pictures-on-azure-first.md) (Dec 30, 2026): Azure has 2.6
+now, and pictures are tried there first.
+
 Approved by Julian on Dec 16, 2026 ("we just use 2.6 for default and use 2.5 as fallback on
 azure").
 

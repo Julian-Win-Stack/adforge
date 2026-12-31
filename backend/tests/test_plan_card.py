@@ -509,6 +509,7 @@ def test_do_all_three_creates_a_separate_numbered_ad_per_idea(
     )
 
     assert answered.status_code == 201, answered.json()
+    assert Message.objects.filter(session_id=session_id, role="user").latest("pk").sent_by
     saved = list(Job.objects.filter(session_id=session_id).order_by("number"))
     assert [ad.number for ad in saved] == [1, 2, 3]
     assert saved[0].pk == draft.pk

@@ -271,6 +271,20 @@ class StaffViewer(models.Model):
         return self.viewer
 
 
+class OwnAccount(models.Model):
+    """An account staff marked as their own on Activity's Chats: a test account that is not
+    staff. That tab lists its chats apart from the shops', and In the app the account
+    (staff_looks.own_accounts)."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+"
+    )
+    at = models.DateTimeField(default=timezone.now)
+
+    def __str__(self) -> str:
+        return f"{self.user_id}"
+
+
 class Touch(models.Model):
     """When a person last clicked, scrolled, tapped or typed in the app, one row each: read
     only by a deploy, which waits until nobody has for 5 minutes (activity/touches.py). Staff
@@ -296,8 +310,8 @@ class Touch(models.Model):
 class Mailed(models.Model):
     """An email staff got about an account, so it goes once (activity/staff_mail.py). The
     unique constraint stops a second worker or a retry from sending it again. `kind` names
-    the email ("signed_up", "first_ad", "came_back", or any other a caller picks); `key`
-    tells apart the ones that may go again (came_back: the day in UTC). A row with no
+    the email ("signed_up", "first_ad", "visit_here", or any other a caller picks); `key`
+    tells apart the ones that may go again (visit_here: when the visit began). A row with no
     account marks the first run, which mails nothing for what was already true."""
 
     user = models.ForeignKey(

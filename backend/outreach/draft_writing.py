@@ -85,6 +85,13 @@ email again without that fault."""
 _THREAD_CHARACTERS = 80_000
 _EXAMPLES = 10
 
+# What the button "Write the right-link email" asks for (wrong_links.py).
+RIGHT_LINK_NOTE = (
+    "An email I sent this shop had another shop's link in it by mistake. Write a short email that "
+    "says sorry for the wrong link and gives the shop its own one: [their link]. Don't say whose "
+    "the other link was."
+)
+
 FAILED = "AdForge couldn't write this draft."
 NOTE_NOT_IN = "Your note isn't in this email yet. What AdForge wrote couldn't be sent:"
 LINK_OFF = "This shop's own link is switched off."
@@ -147,7 +154,7 @@ def write(draft_id: int) -> ShopLink | None:
             if not videos:
                 return None  # Its ads changed this moment: drafts.keep makes it right.
         if draft.kind == Draft.Kind.FOLLOW_UP:
-            unanswered = silence.unanswered_video(draft.thread)
+            unanswered = silence.unanswered_video(draft.thread, silence.quiet_for(draft))
             if unanswered is None:
                 return None  # The shop answered this moment.
         email = _written(draft, box, [video["link"] for video in videos], unanswered)
@@ -195,6 +202,8 @@ def _written(
     by_note = bool(noted.for_this_email)
     asked_for = THEIR_LINK in rules.lower()
     needs_link = asked_for and not by_note
+    if any(note.text == RIGHT_LINK_NOTE for note in noted.for_this_email):
+        needs_link = True
     # Only his rules or a note put the shop's own link in a follow-up; the others can hold it.
     may_link = asked_for or by_note or draft.kind != Draft.Kind.FOLLOW_UP
     # Made only once an email has it, unless this one must.
@@ -401,7 +410,7 @@ def _examples(box: WritingRules) -> list[str]:
     an older email would argue with a new rule. What he typed in his own mailbox is no example,
     as nothing says what kind of email it was."""
     sent = Draft.objects.filter(
-        kind=box.kind, state=Draft.State.SENT, sent_at__gt=box.changed_at
+        kind=box.kind, state=Draft.State.SENT, sent_at__gt=box.changed_at, automatic=False
     ).order_by("-sent_at", "-pk")[:_EXAMPLES]
     return [_without_links(one.text) for one in sent]
 

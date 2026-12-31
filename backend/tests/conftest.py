@@ -38,7 +38,7 @@ from werkzeug import Request, Response
 
 from activity import staff_looks
 from adforge import celery_app, file_store
-from agents import producer_page, tasks
+from agents import producer_page, send_now, tasks
 from agents.models import ToolCall
 from agents.page_for_producer import PAGE_HEADING
 from agents.scene_agent import small_in_frame
@@ -600,6 +600,13 @@ def _no_background_on_screen_checks(
 
 
 @pytest.fixture
+def messages_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A message sent while the Producer works waits for its turn to end, as it does once the
+    first Ideas card was shown: for tests of waiting messages in a chat without that card."""
+    monkeypatch.setattr(send_now, "read_at_once", lambda *_: None)
+
+
+@pytest.fixture
 def three_free_ads(monkeypatch: pytest.MonkeyPatch) -> None:
     """New accounts start with 3 free ads, as every account did before ticket #1988: for tests
     of what happens around the limit, written when that was the number."""
@@ -642,10 +649,11 @@ def _isolated_outside_world(settings: Settings, tmp_path: Path) -> None:
     # stand-in.
     settings.OPENAI_PICTURES_KEY = ""
     settings.OPENAI_PICTURES_BASE_URL = ""
-    # Nor on our Azure copy of the picture model. A test that draws there sets these.
+    # Nor on our Azure picture models. A test that draws there sets these.
     settings.AZURE_PICTURES_KEY = ""
     settings.AZURE_PICTURES_BASE_URL = ""
     settings.AZURE_PICTURES_DEPLOYMENT = ""
+    settings.AZURE_PICTURES_REST_SECONDS = 0.0
     # Text and vision calls never reach the real OpenAI or Azure: the account is a made-up
     # key at an address that resolves nowhere, so building the client needs no real key and
     # a call a test forgot to fake fails here. A test that calls it uses `openai_server`.

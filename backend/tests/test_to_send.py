@@ -3,7 +3,8 @@ drafts there are, what the model may write, and what Julian's buttons do. The ma
 model are fakes."""
 
 import importlib
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -21,7 +22,7 @@ from chat.models import Attachment, Message, Session, StaffNote, StaffStatus
 from gateway.fake import FakeModel
 from gateway.types import ModelRequest
 from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
-from outreach import chats, draft_writing, drafts, mailboxes, tasks, writing
+from outreach import chats, draft_writing, drafts, mailboxes, tasks, to_send_api, writing
 from outreach.draft_writing import wrong_with
 from outreach.errors import MailboxDown, NotSent
 from outreach.models import (
@@ -61,6 +62,9 @@ class FakeMail:
 
     def refresh(self, thread: OutreachThread) -> None:
         self.on_refresh(thread)
+
+    def sent_since(self, thread: OutreachThread, since: datetime) -> tuple[int, int]:
+        return 0, 0
 
     def reply(
         self, thread: OutreachThread, text: str, to: OutreachMessage | None = None
@@ -579,19 +583,22 @@ def test_a_step_that_waits_for_a_worker_locks_send_but_a_lost_one_does_not() -> 
 def test_video_emails_ready_to_send_are_on_top(client: APIClient) -> None:
     def row(id: str, **more: Any) -> None:
         thread = a_thread(id, shop_name=id, shop_email=f"{id}@shop.example")
-        Draft.objects.create(thread=thread, text="Hi", **{"kind": "video_ready", **more})
+        Draft.objects.create(thread=thread, **{"text": "Hi", "kind": "video_ready", **more})
 
     row("sent-wrong", send_problem="Instantly is down.")
     row("ready")
     row("reply", kind="unclear_reply")
     row("held", problem="The ads changed since you edited this.")
-    row("writing", write_due_since=NOW)
+    # Only written again: it keeps its place, as it is ready again within seconds.
+    row("writing-again", write_due_since=NOW)
+    row("no-words-yet", text="", write_due_since=NOW)
     row("changing", videos=[{"file": "old.mp4", "link": "old"}])
     a_thread("two-chats", shop_name="pick")
     for _ in range(2):
         a_chat("Ready to send", name=UNIBOX.replace(THREAD_ID, "two-chats"))
     shown = [one["shop"] for one in rows(client)]
-    assert shown == ["ready", "sent-wrong", "pick", "changing", "writing", "held", "reply"]
+    ready = ["writing-again", "ready", "sent-wrong"]
+    assert shown == [*ready, "pick", "changing", "no-words-yet", "held", "reply"]
 
 
 def test_drafts_with_a_doubled_link_are_written_again() -> None:
@@ -619,6 +626,148 @@ def test_a_waiting_draft_goes_when_a_second_chat_becomes_ready(client: APIClient
     a_chat("Ready to send")
     drafts.keep()
     assert (the_draft(), rows(client)[0]["kind"]) == (None, "pick")
+
+
+def ready_and_edited() -> tuple[Session, Draft]:
+    """A ready chat whose video email holds Julian's own words, with its link."""
+    session = a_chat("Ready to send")
+    drafts.keep()
+    draft = the_draft()
+    assert draft
+    videos = drafts.with_links(chats.of_thread(draft.thread, chats.Shops()))
+    Draft.objects.filter(pk=draft.pk).update(videos=videos)
+    edited(draft, " ".join(["My own words", *(video["link"] for video in videos)]))
+    return session, draft
+
+
+def ready(session: Session, on: bool) -> None:
+    status(session, *(["Ready to send"] if on else []))
+    drafts.keep()
+
+
+def test_julians_words_come_back_with_ready_to_send(client: APIClient) -> None:
+    a_thread()
+    session, draft = ready_and_edited()
+    before = rows(client)
+    ready(session, False)
+    assert rows(client) == []
+    assert client.get("/api/outreach/summary/").json()["to_send"] == 0
+    assert not drafts.due().exists()
+    ready(session, True)
+    assert rows(client) == before
+    draft.refresh_from_db()
+    assert (draft.problem, draft.write_due_since) == ("", None) and draft.edited_at
+
+
+def test_julians_words_come_back_for_the_ads_as_they_are_now() -> None:
+    a_thread()
+    session, draft = ready_and_edited()
+    ready(session, False)
+    newest = finish(session, 1, version=2)
+    ready(session, True)
+    draft.refresh_from_db()
+    [video] = draft.videos
+    # The same number of videos: only the link in his words changes.
+    assert (video["file"], draft.text) == (newest, f"My own words {video['link']}")
+    ready(session, False)
+    finish(session, 2)
+    ready(session, True)
+    draft.refresh_from_db()
+    assert draft.text == f"My own words {video['link']}"
+    assert (draft.state, draft.problem) == ("waiting", drafts.ADS_CHANGED)
+
+
+def test_julians_words_say_so_when_he_wrote_to_the_shop_while_they_were_away() -> None:
+    thread = a_thread()
+    session, draft = ready_and_edited()
+    ready(session, False)
+    wrote(thread, "One moment", at=timezone.now())
+    ready(session, True)
+    draft.refresh_from_db()
+    assert (draft.state, draft.problem) == ("waiting", drafts.WROTE_SINCE)
+
+
+def test_words_adforge_wrote_dont_come_back() -> None:
+    a_thread()
+    session = a_chat("Ready to send")
+    drafts.keep()
+    Draft.objects.update(text="By AdForge", write_due_since=None)
+    ready(session, False)
+    assert not Draft.objects.exists()
+    ready(session, True)
+    assert drafts.due().get().text == ""
+
+
+def test_julians_words_come_back_when_he_picks_their_chat() -> None:
+    thread = a_thread()
+    first, draft = ready_and_edited()
+    second = a_chat("Ready to send")
+    drafts.keep()
+    assert the_draft() is None
+    drafts.pick(thread.pk, [first.pk], [first.pk, second.pk])
+    drafts.keep()
+    kept = the_draft()
+    assert kept == draft and kept.picked and kept.text == draft.text
+
+
+def test_julians_words_stay_away_while_another_chat_goes() -> None:
+    a_thread()
+    first, draft = ready_and_edited()
+    Session.objects.filter(pk=first.pk).update(created_at=NOW - timedelta(days=1))
+    status(first)
+    second = a_chat("Ready to send")
+    drafts.keep()
+    other = the_draft()
+    assert other and other != draft and not other.edited_at
+    status(second, "Already sent")
+    ready(first, True)
+    assert the_draft() == draft
+
+
+def test_julians_words_come_back_in_another_thread_with_the_same_person() -> None:
+    a_thread()
+    session, draft = ready_and_edited()
+    ready(session, False)
+    second = a_thread("second")
+    chats.pick_shop(session, second)
+    ready(session, True)
+    kept = the_draft()
+    assert kept == draft and kept.thread == second
+
+
+@pytest.mark.parametrize("to_older", [False, True])
+def test_julians_words_follow_a_ready_chat_to_another_thread(to_older: bool) -> None:
+    older = a_thread("second") if to_older else None
+    first = a_thread()
+    session, draft = ready_and_edited()
+    assert draft.thread == first
+    target = older or a_thread("second")
+    chats.pick_shop(session, target)
+    for _ in range(2):
+        drafts.keep()
+    kept = Draft.objects.get(state="waiting", kind="video_ready")
+    assert (kept.pk, kept.thread, kept.text) == (draft.pk, target, draft.text)
+
+
+def test_julians_words_say_so_in_another_thread_when_he_wrote_in_the_old_one() -> None:
+    thread = a_thread()
+    session, draft = ready_and_edited()
+    ready(session, False)
+    wrote(thread, "One moment", at=timezone.now())
+    chats.pick_shop(session, a_thread("second"))
+    ready(session, True)
+    draft.refresh_from_db()
+    assert (draft.state, draft.problem) == ("waiting", drafts.WROTE_SINCE)
+
+
+def test_words_put_away_go_when_the_shop_says_no() -> None:
+    a_thread()
+    session, _ = ready_and_edited()
+    ready(session, False)
+    assert Draft.objects.exists()
+    a_thread("second", never_write=True, shop_email="Tom@Oakridge.example")
+    drafts.keep()
+    assert not Draft.objects.exists()
 
 
 def test_a_newer_ready_chat_goes_past_an_older_failed_one() -> None:
@@ -940,8 +1089,6 @@ def test_words_for_a_draft_written_again_meanwhile_are_dropped(
     a_chat("Ready to send")
     draft = kept_and_written(fake_model, VIDEO_EMAIL)
     drafts.write_again(draft.pk)
-    with pytest.raises(drafts.Refused):  # Julian's box was open; his words stay in it.
-        drafts.edit(draft.pk, "Mine", shown=draft.text)
 
     def pressed_again_meanwhile(*args: Any) -> draft_writing.Written:
         drafts.write_again(draft.pk)
@@ -1153,6 +1300,190 @@ def test_an_open_edit_box_never_writes_over_a_draft_that_changed(
     assert (draft.edited_at, video["link"] in draft.text) == (None, True)
 
 
+def test_his_own_words_win_over_a_draft_that_waits_to_be_written_again(
+    fake_model: FakeModel,
+) -> None:
+    """He changed his rules, and edits a draft before it was written again (Dec 30 2026)."""
+    a_thread()
+    a_chat("Ready to send")
+    draft = kept_and_written(fake_model, VIDEO_EMAIL)
+    shown = draft.text
+    assert drafts.write_kinds_again(["video_ready"]) == (1, 0)
+    drafts.edit(draft.pk, f"{shown} Bye", shown=shown)
+    draft.refresh_from_db()
+    assert (draft.text, draft.write_due_since) == (f"{shown} Bye", None)
+    assert draft.edited_at is not None
+    # It is his now: nothing writes it again, and the next change of his rules leaves it.
+    drafts.keep()
+    assert not drafts.due().exists()
+    assert drafts.write_kinds_again(["video_ready"]) == (0, 1)
+
+
+def test_words_a_model_is_writing_never_replace_the_ones_he_saved_meanwhile(
+    fake_model: FakeModel,
+) -> None:
+    a_thread()
+    a_chat("Ready to send")
+    draft = kept_and_written(fake_model, VIDEO_EMAIL)
+    shown = draft.text
+    drafts.write_kinds_again(["video_ready"])
+
+    def he_saves_first(request: ModelRequest[Any]) -> dict[str, Any]:
+        drafts.edit(draft.pk, "Mine", shown=shown)
+        return {"email": VIDEO_EMAIL}
+
+    fake_model.answer_unscripted(draft_writing.PURPOSE, he_saves_first)
+    draft_writing.write(draft.pk)
+    draft.refresh_from_db()
+    assert (draft.text, draft.write_due_since) == ("Mine", None)
+
+
+@pytest.mark.parametrize("with_basis", [True, False])
+def test_words_he_typed_while_it_was_written_again_are_saved_over_the_new_ones(
+    fake_model: FakeModel, with_basis: bool
+) -> None:
+    """He opened Edit, and the writing of other words ended before he pressed Save. A page from
+    before the basis is refused, as it can't say what its words are for."""
+    a_thread()
+    a_chat("Ready to send")
+    draft = kept_and_written(fake_model, VIDEO_EMAIL)
+    shown, basis = draft.text, drafts.basis_of(draft)
+    drafts.write_kinds_again(["video_ready"])
+    kept_and_written(fake_model, f"{VIDEO_EMAIL} Cheers")
+    draft.refresh_from_db()
+    assert draft.text != shown
+    if with_basis:
+        drafts.edit(draft.pk, "Mine", shown=shown, basis=basis)
+        draft.refresh_from_db()
+        assert draft.text == "Mine"
+        # A script that read the draft before he saved never writes over his words.
+        with pytest.raises(drafts.Refused, match="changed while you were editing"):
+            drafts.edit(draft.pk, "A thread's words", shown=shown)
+    else:
+        with pytest.raises(drafts.Refused, match="changed while you were editing"):
+            drafts.edit(draft.pk, "Mine", shown=shown)
+
+
+def test_his_save_wins_over_words_put_in_over_the_api_while_his_box_was_open(
+    fake_model: FakeModel,
+) -> None:
+    """One of our threads wrote the draft with the machine key while he typed (Dec 30 2026)."""
+    a_thread()
+    a_chat("Ready to send")
+    draft = kept_and_written(fake_model, VIDEO_EMAIL)
+    shown, basis = draft.text, drafts.basis_of(draft)
+    drafts.edit(draft.pk, "A thread's words", shown=shown)
+    drafts.edit(draft.pk, "Mine", shown=shown, basis=basis)
+    draft.refresh_from_db()
+    assert draft.text == "Mine"
+
+
+def test_a_draft_whose_ads_or_thread_changed_still_refuses_his_edit(
+    fake_model: FakeModel,
+) -> None:
+    thread = a_thread()
+    session = a_chat("Ready to send")
+    draft = kept_and_written(fake_model, VIDEO_EMAIL)
+    shown, basis = draft.text, drafts.basis_of(draft)
+    # A second ad was finished: the email is written again with other links.
+    finish(session, 2)
+    drafts.keep()
+    assert drafts.due().filter(pk=draft.pk).exists()
+    [waits] = to_send_api._draft_rows()
+    assert not waits["may_edit"]
+    with pytest.raises(drafts.Refused, match="changed while you were editing"):
+        drafts.edit(draft.pk, "Mine", shown=shown, basis=basis)
+    draft_writing.write(draft.pk)
+    # Nor from a page that had the row while its new links were being made.
+    for old in (basis, waits["basis"]):
+        with pytest.raises(drafts.Refused, match="changed while you were editing"):
+            drafts.edit(draft.pk, "Mine", shown=shown, basis=old)
+    # The shop wrote again: what he typed before he saw it is not saved over the new answer.
+    draft.refresh_from_db()
+    shown, basis = draft.text, drafts.basis_of(draft)
+    the_shop_writes(thread, pile="yes")
+    drafts.keep()
+    assert drafts.due().filter(pk=draft.pk).exists()
+    with pytest.raises(drafts.Refused, match="changed while you were editing"):
+        drafts.edit(draft.pk, "Mine", shown=shown, basis=basis)
+    draft_writing.write(draft.pk)
+    with pytest.raises(drafts.Refused, match="changed while you were editing"):
+        drafts.edit(draft.pk, "Mine", shown=shown, basis=basis)
+
+
+def test_after_skip_and_undo_words_from_before_the_shops_email_never_answer_it(
+    fake_model: FakeModel,
+) -> None:
+    thread = a_thread()
+    a_chat("Ready to send")
+    draft = kept_and_written(fake_model, VIDEO_EMAIL)
+    the_shop_writes(thread, pile="yes")
+    drafts.skip(draft.pk)
+    drafts.unskip(draft.pk)
+    [row] = to_send_api._draft_rows()
+    assert not row["may_edit"]
+    for _ in range(2):
+        with pytest.raises(drafts.Refused, match="changed while you were editing"):
+            drafts.edit(draft.pk, "Mine", shown=row["text"], basis=row["basis"])
+        draft_writing.write(draft.pk)
+
+
+def test_the_pages_save_lands_after_a_rewrite_and_twice_is_once(
+    client: APIClient, fake_model: FakeModel
+) -> None:
+    a_thread()
+    a_chat("Ready to send")
+    draft = kept_and_written(fake_model, VIDEO_EMAIL)
+    drafts.write_kinds_again(["video_ready"])
+    [row] = rows(client)
+    assert (row["writing"], row["may_edit"]) == (True, True)
+    kept_and_written(fake_model, f"{VIDEO_EMAIL} Cheers")
+    address = f"/api/outreach/drafts/{draft.pk}/"
+    body = {"text": "Mine", "shown": row["text"], "problem": "", "basis": row["basis"]}
+    # The answer to the first press may never reach the page.
+    for _ in range(2):
+        answer = client.put(address, body, format="json")
+        assert answer.status_code == 200
+        assert answer.json() == {"basis": rows(client)[0]["basis"]}
+    draft.refresh_from_db()
+    assert draft.text == "Mine"
+
+
+def test_a_script_never_writes_over_words_julian_saved_since_it_read_them(
+    client: APIClient, fake_model: FakeModel, settings: SettingsWrapper
+) -> None:
+    a_thread()
+    a_chat("Ready to send")
+    draft = kept_and_written(fake_model, VIDEO_EMAIL)
+    [row] = rows(client)
+    edited(draft, "Mine")
+    settings.ADFORGE_MACHINE_KEY = "the-right-key"
+    script = APIClient()
+    script.credentials(HTTP_AUTHORIZATION="Bearer the-right-key")
+    body = {"text": "A script's", "shown": row["text"], "problem": "", "basis": row["basis"]}
+    address = f"/api/outreach/drafts/{draft.pk}/"
+    assert script.put(address, body, format="json").status_code == 409
+    draft.refresh_from_db()
+    assert draft.text == "Mine"
+    assert script.put(address, {**body, "shown": "Mine"}, format="json").status_code == 200
+
+
+def test_a_save_never_clears_that_julian_wrote_to_the_shop_meanwhile(
+    fake_model: FakeModel,
+) -> None:
+    thread = a_thread()
+    a_chat("Ready to send")
+    draft = kept_and_written(fake_model, VIDEO_EMAIL)
+    edited(draft, "Mine")
+    basis = drafts.basis_of(draft)
+    wrote(thread, "By hand", at=timezone.now())
+    drafts.keep()
+    with pytest.raises(drafts.Refused, match="changed while you were editing"):
+        drafts.edit(draft.pk, "Mine too", shown="Mine", basis=basis)
+    draft.refresh_from_db()
+    assert draft.problem == drafts.WROTE_SINCE
+
+
 def test_an_edited_video_email_waits_for_julian_when_the_ads_change(
     client: APIClient, mail: FakeMail, julian: User, fake_model: FakeModel
 ) -> None:
@@ -1190,6 +1521,115 @@ def test_a_few_drafts_are_written_at_a_time_the_newest_first(
         tasks.keep_drafts()
     newest = list(drafts.due().order_by("-write_due_since").values_list("pk", flat=True))
     assert (len(newest), queued) == (7, newest[:5] * 2)
+
+
+class Queue:
+    """Runs the queued writing in turn, as five free workers would, and takes the locks as
+    separate workers do: a lock held is held for all."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.waiting: list[tuple[Any, ...]] = []
+        self.written: list[int] = []
+        self.held: set[tuple[int, str]] = set()
+        self.most_at_once = self.at_once = 0
+        # Drafts whose writing stops with an error, or ends with nothing written.
+        self.breaks: set[int] = set()
+        self.stays_due: set[int] = set()
+        monkeypatch.setattr(
+            tasks.write_draft, "apply_async", lambda given, **more: self.waiting.append(given)
+        )
+        monkeypatch.setattr(tasks, "try_one_at_a_time", self.lock)
+        monkeypatch.setattr(draft_writing, "write", self.write)
+
+    @contextmanager
+    def lock(self, lock: int, key: str) -> Iterator[bool]:
+        free = (lock, key) not in self.held
+        self.held.add((lock, key))
+        try:
+            yield free
+        finally:
+            if free:
+                self.held.remove((lock, key))
+
+    def write(self, draft_id: int) -> None:
+        self.at_once += 1
+        self.most_at_once = max(self.most_at_once, self.at_once)
+        # While this one is written, the others that are queued begin.
+        while self.waiting:
+            self.begin()
+        self.at_once -= 1
+        self.written.append(draft_id)
+        if draft_id in self.breaks:
+            raise RuntimeError("The database went away")
+        if draft_id not in self.stays_due:
+            Draft.objects.filter(pk=draft_id).update(write_due_since=None)
+
+    def begin(self) -> None:
+        with suppress(RuntimeError):
+            tasks.write_draft(*self.waiting.pop(0))
+
+    def run(self) -> None:
+        for _ in range(200):
+            if not self.waiting:
+                return
+            self.begin()
+        raise AssertionError("The writing never ends")
+
+
+@pytest.fixture
+def queue(monkeypatch: pytest.MonkeyPatch) -> Queue:
+    return Queue(monkeypatch)
+
+
+def drafts_due(count: int) -> list[int]:
+    """So many drafts that wait to be written, the newest first."""
+    thread = a_thread()
+    made = [
+        OutreachThread.objects.create(
+            external_id=f"due-{number}", mailbox=thread.mailbox, shop_email=f"{number}@a.example"
+        ).drafts.create(kind="unclear_reply", write_due_since=NOW - timedelta(seconds=number))
+        for number in range(count)
+    ]
+    return [draft.pk for draft in made]
+
+
+def test_five_drafts_are_being_written_until_none_wait(queue: Queue) -> None:
+    due = drafts_due(12)
+    for pk in due[:5]:
+        tasks.write_draft.apply_async((pk,))
+    queue.run()
+    assert sorted(queue.written) == sorted(due)
+    assert queue.most_at_once == 5
+    # Also when more are queued than there are places.
+    Draft.objects.update(write_due_since=NOW)
+    queue.waiting = [(pk,) for pk in due]
+    queue.run()
+    assert (len(queue.written), queue.most_at_once) == (24, 5)
+
+
+def test_a_writing_with_no_free_place_ends_and_queues_nothing(queue: Queue) -> None:
+    first, _ = drafts_due(2)
+    queue.held = {(tasks._WRITE_PLACE_LOCK, str(number)) for number in range(5)}
+    tasks.write_draft(first)
+    assert (queue.written, queue.waiting) == ([], [])
+
+
+def test_a_draft_being_written_already_leaves_the_place_to_the_next(queue: Queue) -> None:
+    first, second = drafts_due(2)
+    with queue.lock(tasks._WRITE_LOCK, str(first)):
+        tasks.write_draft(first)
+        queue.run()
+    assert queue.written == [second]
+
+
+def test_drafts_that_cant_be_written_dont_stop_the_others_or_run_in_a_loop(queue: Queue) -> None:
+    due = drafts_due(6)
+    queue.breaks, queue.stays_due = {due[0]}, {due[1]}
+    queue.waiting = [(due[0],)]
+    queue.run()
+    assert queue.written == due
+    # The next check tries them again.
+    assert set(drafts.due().values_list("pk", flat=True)) == set(due[:2])
 
 
 def test_a_links_product_is_searched_for_once(monkeypatch: pytest.MonkeyPatch) -> None:

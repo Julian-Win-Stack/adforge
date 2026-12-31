@@ -6,7 +6,7 @@ Words that mean something special in this app, or are easily mixed up. How thing
 
 ### Accounts and money
 
-- **Session**: one chat, with every ad made in it. It is about one product, which can be made of two joined pages. A **hidden session** is one the owner deleted; everything in it is kept.
+- **Session**: one chat, with every ad made in it. It is about one product, which can be made of two joined pages. Another product the owner asks about gets a session of its own, which the app opens. A **hidden session** is one the owner deleted; everything in it is kept.
 - **Joined page**: a second product page whose photos and words were added to the chat's product, so the ad shows the two together. It can also be the owner's photos and words when they have no link. Each page's product is then a **piece** of the one product; neither is the main one.
 - **Staff**: an account that sees every session. Scripts sign in as the staff account `machine`.
 - **Staff note**: staff's private text on a session. Shop owners and the Producer never see it.
@@ -38,13 +38,16 @@ Words that mean something special in this app, or are easily mixed up. How thing
 ### The outreach
 
 - **Outreach thread**: one email conversation with one shop, in Instantly or Gmail.
+- **Side thread**: another Gmail thread of the same outreach thread, begun by a shop's answer that Gmail did not tie to our email.
 - **Mailbox**: Instantly as a whole, or one Gmail account.
 - **Pile**: what a shop's reply was sorted into: clear yes, no, machine reply, or anything else. A thread's pile comes from the shop's newest email that is not a machine reply. Not Instantly's own interest label.
-- **Shop's own link**: `/start/<token>`, one per shop that replied. It makes the shop's account and signs in whoever holds it. Never expires; staff can switch it off. Not an invite.
-- **Automatic reply**: the only email AdForge sends to a shop by itself: Julian's words with the shop's own link, once per shop, to a clear yes ([ADR 0056](docs/adr/0056-one-automatic-email-only-and-code-decides-if-it-goes.md)).
+- **Shop's own link**: `/start/<token>`, one per shop that replied. It makes the shop's account and signs in whoever holds it. Never expires; staff can switch it off, or lock it once it went to another shop: then it asks for the shop's email. Not an invite.
+- **Wrong link**: one shop's own link, or its video's link, in Julian's email to another shop. A line on To send tells him; only his press does anything ([ADR 0067](docs/adr/0067-a-link-sent-to-the-wrong-shop-is-told-and-locks-on-a-press.md)).
+- **Automatic reply**: one of the two emails AdForge sends to a shop by itself: Julian's words with the shop's own link, once per shop, to a clear yes ([ADR 0056](docs/adr/0056-one-automatic-email-only-and-code-decides-if-it-goes.md)).
 - **Draft**: an email that goes out only when Julian presses Send. The kind "video owed" has no text; it reminds him to make the video.
 - **Note**: what Julian told AdForge about one shop, on its draft's row or when he asked for an email. An instruction for the email it was typed for, only background for later ones ([ADR 0060](docs/adr/0060-julian-steers-a-draft-with-a-note-per-shop.md)). Not a staff note on a session.
 - **An email you asked for**: a draft Julian had written from a shop's panel on Activity, when nothing else waited for that shop.
+- **Automatic follow-up**: the other one: fixed words with letters to answer, once per shop, to one that stays silent 2 hours after watching its video, or 3 days after the email when it didn't watch ([ADR 0070](docs/adr/0070-a-silent-shop-gets-one-follow-up-by-itself.md)).
 - **Letter**: the answer a shop picks in a follow-up email by replying with one letter.
 - **Automatic ad**: the one ad AdForge makes by itself for a shop that wants its video and hasn't started its own after 10 minutes, in a session of staff's ([ADR 0058](docs/adr/0058-one-ad-by-itself-for-a-shop-that-wants-its-video.md)).
 - **Ready to send**: the status staff set on a session, or AdForge on an automatic ad's, so that its shop's draft is written. After Send it is **Already sent**.
@@ -65,7 +68,8 @@ Words that mean something special in this app, or are easily mixed up. How thing
 - **Job**: one numbered ad. A **dropped ad** keeps its files and number and can be brought back.
 - **Variant**, **Product option**, **Version**: another job made to compare; a colour or size the page sells; one scene's picture and clip as the owner saw them.
 - **Ideas card**: the three proposed ideas and the Producer's questions. **Plan card** is its older form.
-- **Try-on**: the ad for clothes a person wears: one person in one room wears them in every scene and checks the fit. It has no story.
+- **Clothes ad**: idea 1 when the page sells clothes a person wears: one person wears the piece in 6 or 7 short shots, where it looks its best, cut on the music's beats. It has at most a thin story.
+- **Try-on**: the earlier ad for clothes, which only older chats still hold: one person in one room wears them in every scene and checks the fit. It has no story.
 - **Key moment**: the scene where the ad's feeling lands, or that a product idea is about.
 - **Look**: the light, place, colours and movement of the whole ad. Not the **Look line**.
 - **Purpose**: what a scene must show for the idea to work. A different scene can serve the same purpose.

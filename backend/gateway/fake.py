@@ -240,8 +240,7 @@ class FakeModel:
         self.draws_sent: list[str] = []
         # Pictures a test draws itself from the pictures sent, by purpose (see `draws`).
         self._drawings: dict[str, Callable[[Sequence[bytes]], bytes]] = {}
-        # Where each picture was drawn, in turn: "openai", or "azure" once OpenAI refused for
-        # money.
+        # Where each picture was asked for, in turn: "azure" or "openai".
         self.pictures_drawn_on: list[str] = []
         self.picture_qualities: list[PictureQuality] = []
         # Every script the fake has been asked to speak, so a test can show that work paid

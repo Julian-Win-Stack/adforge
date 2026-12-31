@@ -6,7 +6,20 @@ import re
 PUBLIC_MAIL_DOMAINS = frozenset(
     "gmail.com googlemail.com yahoo.com yahoo.co.uk ymail.com hotmail.com hotmail.co.uk "
     "outlook.com live.com msn.com aol.com icloud.com me.com mac.com proton.me protonmail.com "
-    "gmx.com gmx.de mail.com zoho.com naver.com qq.com 163.com 126.com yandex.com".split()
+    "gmx.com gmx.de mail.com zoho.com naver.com qq.com 163.com 126.com yandex.com "
+    "pm.me rocketmail.com "
+    "web.de t-online.de freenet.de orange.fr wanadoo.fr free.fr sfr.fr laposte.net libero.it "
+    "virgilio.it telenet.be skynet.be ziggo.nl kpnmail.nl btinternet.com btopenworld.com sky.com "
+    "talktalk.net virginmedia.com ntlworld.com blueyonder.co.uk comcast.net att.net verizon.net "
+    "sbcglobal.net bellsouth.net cox.net charter.net earthlink.net optonline.net frontier.com "
+    "rogers.com shaw.ca telus.net sympatico.ca bell.net videotron.ca bigpond.com bigpond.net.au "
+    "optusnet.com.au iinet.net.au xtra.co.nz fastmail.com hey.com duck.com tutanota.com "
+    "privaterelay.appleid.com rediffmail.com mail.ru yandex.ru hanmail.net daum.net".split()
+)
+
+# These have an address ending for nearly every country ("yahoo.com.br").
+_WORLD_MAIL = re.compile(
+    r"(yahoo|ymail|hotmail|outlook|live|msn|aol|gmx)\.(com|net|((com?|net)\.)?[a-z]{2})"
 )
 
 # Many shops share these sites, whatever the ending or what stands before the name: a page
@@ -24,16 +37,25 @@ _SHOP_BUILDERS = frozenset(
 )
 
 
+def is_public_mail(domain: str) -> bool:
+    """Whether anyone can have an address here, so it says nothing about the shop's own site."""
+    return domain in PUBLIC_MAIL_DOMAINS or _WORLD_MAIL.fullmatch(domain) is not None
+
+
 def is_shared_site(site: str) -> bool:
     """Whether this site ("etsy.com") is home to many shops, so it stands for none."""
-    return site in _SHOP_BUILDERS or not _MARKETPLACES.isdisjoint(site.split(".")[:-1])
+    return (
+        is_public_mail(site)
+        or site in _SHOP_BUILDERS
+        or not _MARKETPLACES.isdisjoint(site.split(".")[:-1])
+    )
 
 
 def shop_domain(address: str) -> str:
     """The domain of a shop's email address (or a domain as it is); blank for a public mail
     service's."""
     domain = address.rpartition("@")[2].lower()
-    return "" if domain in PUBLIC_MAIL_DOMAINS else domain
+    return "" if is_public_mail(domain) else domain
 
 
 def shop_name(sender_name: str, email: str, website: str) -> str:

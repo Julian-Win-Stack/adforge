@@ -304,6 +304,73 @@ class PictureProgress(models.Model):
         return f"Picture from tool call {self.tool_call_id}"
 
 
+class OtherProduct(models.Model):
+    """Another product the shop owner asked about in a chat that is already about one: its
+    page's link, or only its name while the page isn't known. The app opens a chat of its own
+    for it (agents/own_chats.py), so the owner is never told to start one."""
+
+    class State(models.TextChoices):
+        # Its chat opens as the Producer's turn ends, unless the owner's words say otherwise.
+        OPENS = "opens"
+        # The app couldn't tell what the link leads to: it opens on the Producer's word only.
+        UNSURE = "unsure"
+        # Shown with the button that opens its chat.
+        OFFERED = "offered"
+        # The owner is asked for its page's own link.
+        NEEDS_LINK = "needs_link"
+        # The owner's words are about this chat's ad: joined, compared or only an example.
+        STAYS = "stays"
+        OPENED = "opened"
+
+    session = models.ForeignKey(Session, on_delete=models.CASCADE, related_name="other_products")
+    link = models.CharField(
+        max_length=2000, blank=True, help_text="Its page. Blank while only its name is known."
+    )
+    name = models.CharField(max_length=300, blank=True, help_text="Blank when the page gave none.")
+    photo = models.CharField(
+        max_length=2000, blank=True, help_text="The link of its page's main photo, or blank."
+    )
+    state = models.CharField(max_length=12, choices=State.choices)
+    message_seq = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="The number of the owner's message that asked about it, which its own chat "
+        "starts with. Null when no message did, as for a full chat's own product.",
+    )
+    full_chat = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="This is the chat's own product: the chat is full, so it carries on in a new "
+        "one (agents/loop.py CHAT_FULL).",
+    )
+    # Not a foreign key: a copied session keeps the way to the chat it had opened.
+    opened_chat = models.UUIDField(
+        null=True, blank=True, help_text="The chat opened for it. Null until one is."
+    )
+    app_opened = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="The app made `opened_chat` for it. False when that chat was there already.",
+    )
+    opened_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["pk"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["session", "link"],
+                condition=~Q(link=""),
+                name="one_other_product_per_link",
+            )
+        ]
+        indexes = [models.Index(fields=["opened_chat"], name="other_product_opened")]
+
+    def __str__(self) -> str:
+        return self.name or self.link
+
+
 class Message(models.Model):
     """One turn in a session, from the user or the agent, or a notice the code posts when a
     step fell back or failed, or a scene's starting picture or clip started being made. The
@@ -346,6 +413,16 @@ class Message(models.Model):
         "asks for what has happened since."
     )
     role = models.CharField(max_length=10, choices=Role.choices)
+    sent_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="On an owner's message, the account that sent it: staff, or a script with the "
+        "machine key, can write in a shop's chat. Null on every other message and on those from "
+        "before it was kept, which read as the shop's. Told only to staff.",
+    )
     level = models.CharField(
         max_length=10,
         choices=Level.choices,
@@ -474,6 +551,15 @@ class Message(models.Model):
         db_default=False,
         help_text="On code's notice that the free ad limit stopped an ad (spec #1535): the chat "
         "shows the stop box with its Ask for more ads button under it. False otherwise.",
+    )
+    other_product = models.ForeignKey(
+        OtherProduct,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="messages",
+        help_text="On a message about another product: the product, shown with its photo and "
+        "name and the button that opens its chat, or the way to that chat once it is open.",
     )
     plan_card = models.ForeignKey(
         "jobs.PlanCard",
@@ -804,12 +890,46 @@ class StaffNote(models.Model):
         return list(self.statuses.all())
 
 
+class ChatDevNote(models.Model):
+    """The one private note staff keep on a chat about its ads (spec #1974), whichever ad and
+    version is on screen. Only staff answers carry it: it is never a message, so the shop owner
+    and the Producer never see it. A blank text means no note; the row stays, so a link copied
+    earlier still opens it. Staff can delete a note from the Dev notes list; then its link
+    stops working."""
+
+    session = models.OneToOneField(Session, on_delete=models.CASCADE, related_name="dev_note")
+    text = models.TextField(blank=True)
+    job = models.ForeignKey(
+        "jobs.Job",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="The ad on screen at the last typing.",
+    )
+    finished = models.ForeignKey(
+        "jobs.ProducedItem",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="That ad's finished video on screen at the last typing. Blank before it had one.",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+
+    def __str__(self) -> str:
+        return f"Dev note on {self.session}"
+
+
 class DevNote(models.Model):
-    """A staff account's private note on one spot of an ad (spec #1974): one scene, or the
-    whole ad, of one finished video, or of the ad before it has one. Only staff answers carry
-    it: it is never a message, so the shop owner and the Producer never see it. A blank text
-    means no note; the row stays, so a link copied earlier still opens it. Staff can delete a
-    note from the Dev notes list; then its link stops working."""
+    """A dev note from before each chat had one (ChatDevNote): on one scene, or the whole ad,
+    of one finished video, or of the ad before it had one. Migration 0068 carried their words
+    over. The rows stay as they were, so that move can be undone and a link to an old note
+    finds its chat; nothing writes them any more, and deleting a chat's note deletes them."""
 
     job = models.ForeignKey("jobs.Job", on_delete=models.CASCADE, related_name="dev_notes")
     finished = models.ForeignKey(

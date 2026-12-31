@@ -19,8 +19,9 @@ from django.utils import timezone
 
 from accounts.auth import MACHINE_USERNAME
 from adforge import monitoring
+from outreach.models import Mailbox
 
-from .models import Row, StaffAddress, StaffViewer
+from .models import OwnAccount, Row, StaffAddress, StaffViewer
 
 # A staff address stops counting once staff haven't used it this long, so a phone carrier's
 # shared address doesn't hide shops for long.
@@ -141,6 +142,29 @@ def _add_viewer(viewer: str, now: datetime) -> None:
 
 def staff_viewers() -> set[str]:
     return {ROBOT_VIEWER, *StaffViewer.objects.values_list("viewer", flat=True)}
+
+
+def own_accounts() -> set[int]:
+    """The accounts that are staff's own among those Activity covers, by id: marked with This
+    account is mine, or signed up with the address of a connected Gmail inbox or of a staff
+    account."""
+    addresses = {
+        one.lower()
+        for one in (
+            *Mailbox.objects.values_list("address", flat=True),
+            *User.objects.filter(is_staff=True).values_list("email", flat=True),
+            *User.objects.filter(is_staff=True).values_list("username", flat=True),
+        )
+        if one
+    }
+    named = {
+        pk
+        for pk, email, username in User.objects.filter(is_staff=False).values_list(
+            "pk", "email", "username"
+        )
+        if addresses & {email.lower(), username.lower()}
+    }
+    return named | set(OwnAccount.objects.values_list("user_id", flat=True))
 
 
 def counts(row: Row, viewers: set[str]) -> bool:

@@ -10,10 +10,9 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents.scene_agent import product_redraw
-from gateway import gateway
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
-from gateway.types import BlockedBySafetyFilter, RefusedForMoney
+from gateway.types import BlockedBySafetyFilter
 from jobs import product_look
 from jobs.models import Job
 
@@ -106,37 +105,36 @@ def test_the_whole_way_runs_at_the_line_or_when_no_square_can_hold_the_product(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("both_refuse", [False, True])
-def test_each_refused_zoom_step_attempts_openai_then_azure_before_the_whole_way(
+@pytest.mark.parametrize("all_refuse", [False, True])
+def test_a_refused_zoom_step_tries_azure_once_then_openai_before_the_whole_way(
     fake_model: FakeModel,
     shot: tuple[Job, str, str],
     api: APIClient,
     session_id: str,
     settings: Settings,
-    both_refuse: bool,
+    all_refuse: bool,
 ) -> None:
     settings.AZURE_PICTURES_KEY = "azure-test"
-    settings.AZURE_PICTURES_PER_MINUTE = 100_000
     found(fake_model, BEFORE, BEFORE)
+    # Both Azure models refuse the put-back, then OpenAI does once or all three times.
     refusal = BlockedBySafetyFilter("refused")
-    fake_model.respond(PUT_BACK, *([refusal] * (6 if both_refuse else 3)))
+    fake_model.respond(PUT_BACK, *([refusal] * (5 if all_refuse else 3)))
 
     result = fix(shot)
 
     assert result.key
-    assert result.way == ("whole" if both_refuse else "zoom")
+    assert result.way == ("whole" if all_refuse else "zoom")
     assert fake_model.pictures_drawn_on == (
-        ["openai"] * 4 + ["azure"] * (3 if both_refuse else 1) + (["openai"] if both_refuse else [])
+        ["azure"] * 3 + (["openai"] * 3 + ["azure"] if all_refuse else ["openai"] * 2)
     )
-    requests = handoffs(PUT_BACK)
-    assert all(request["moderation"] == "low" for request in requests[:3])
-    assert all("moderation" not in request for request in requests[3:])
-    assert recorded(api, session_id, kind="part_fix_zoom_to_azure")
-    assert bool(recorded(api, session_id, kind="part_fix_zoom_to_whole")) is both_refuse
+    assert ["low" if "moderation" in request else None for request in handoffs(PUT_BACK)] == (
+        [None, None, "low", "low", "low"] if all_refuse else [None, None, "low", "low"]
+    )
+    assert bool(recorded(api, session_id, kind="part_fix_zoom_to_whole")) is all_refuse
     attempt = result.record["calls"][0]
-    assert attempt["steps"][ZOOM]["drawn_on"] == "openai"
-    assert attempt["steps"][PUT_BACK]["drawn_on"] == (None if both_refuse else "azure")
-    assert len(attempt["steps"][PUT_BACK]["refused"]) == (6 if both_refuse else 3)
+    assert attempt["steps"][ZOOM]["drawn_on"] == "azure"
+    assert attempt["steps"][PUT_BACK]["drawn_on"] == (None if all_refuse else "openai")
+    assert len(attempt["steps"][PUT_BACK]["refused"]) == (3 if all_refuse else 1)
 
 
 @pytest.mark.django_db
@@ -152,39 +150,6 @@ def test_missing_azure_keeps_the_existing_picture_after_three_safety_refusals(
     assert result.reason == "refused" and not result.key
     assert len(handoffs(ZOOM)) == 3 and not handoffs(PUT_BACK)
     assert not handoffs("fix_part_whole")
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("already_on_azure", [False, True])
-def test_a_credit_refusal_keeps_the_zoom_and_later_edits_on_azure(
-    fake_model: FakeModel,
-    shot: tuple[Job, str, str],
-    api: APIClient,
-    session_id: str,
-    settings: Settings,
-    already_on_azure: bool,
-) -> None:
-    settings.AZURE_PICTURES_KEY = "azure-test"
-    settings.AZURE_PICTURES_PER_MINUTE = 100_000
-    found(fake_model, BEFORE, BEFORE)
-    money = RefusedForMoney("insufficient quota")
-    if already_on_azure:
-        fake_model.respond("draw_person", money)
-        gateway.draw_picture(job=shot[0], purpose="draw_person", prompt="A portrait.")
-        fake_model.pictures_drawn_on.clear()
-    else:
-        fake_model.respond(ZOOM, money)
-
-    result = fix(shot)
-
-    assert result.key and result.way == "zoom"
-    assert fake_model.pictures_drawn_on == ([] if already_on_azure else ["openai"]) + [
-        "azure",
-        "azure",
-    ]
-    assert "moderation" not in handoffs(ZOOM)[-1] and "moderation" not in handoffs(PUT_BACK)[-1]
-    assert recorded(api, session_id, kind="pictures_on_azure")
-    assert not recorded(api, session_id, kind="part_fix_zoom_to_azure")
 
 
 @pytest.mark.django_db

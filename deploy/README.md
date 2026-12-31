@@ -48,6 +48,7 @@ RESEND_API_KEY=<Resend API key>   sends the confirm and reset emails, and a shop
 # AD_LIMIT_FROM=2026-12-12T00:00:00Z   turns the free ad limit on from that time (UTC); empty is off. Never on the prototype box
 # STOP_BEFORE_FILMING=1   pictures-only tests: the agent's film tool films nothing and pays nothing. Never on the live machine
 # OPENAI_PICTURES_PER_MINUTE=220   pictures this machine asks OpenAI for a minute; set 30 on the prototype box, which shares the live machine's 250 (docs/rate-limits.md)
+# ADFORGE_AZURE_PICTURES_PER_MINUTE=8   pictures this machine asks each Azure picture model for a minute; set 2 on the prototype box, which shares the live machine's 10 (docs/rate-limits.md)
 # STAFF_ALERTS_TO=<email>   the one address every email to staff goes to; unset, each goes to every active staff account, one Resend email apiece
 # STUCK_ALERTS=1   emails staff when a shop gets stuck (spec #1830; docs/how-it-works.md "Stuck alerts"); 0 sends none
 # DEPLOY_SIDE_BY_SIDE=app   deploys start the new app beside the old one, so people using the app never hold one back (see Deploying); unset, every deploy waits for a quiet app

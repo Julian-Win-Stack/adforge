@@ -21,7 +21,8 @@ had asked for 24 hours. And there was no way to tell AdForge something about one
   most. Right after a change there are none.
 - **The writer gets the whole thread**, each email with its day and time.
 - **Save reaches the waiting drafts** of the changed kinds. One he edited himself is never written
-  over: its row says it is from before the change, and it can still be sent.
+  over: its row says it is from before the change, and it can still be sent. Since Dec 30, 2026 that
+  also holds for one he edits while it waits to be written again: his words win.
 - **Late is his number of hours**, on "How I write to shops", 24 to start.
 - **An email he asks for**, from the shop's panel on Activity, for a shop with nothing waiting. It
   has its own box of rules.

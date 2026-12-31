@@ -19,7 +19,7 @@ from chat.models import Attachment, Session, SharedVideo, StaffNote
 from jobs.models import ProducedItem
 from jobs.page import site_of
 
-from .models import Draft, Mailbox, OutreachMessage, OutreachThread, ShopChat
+from .models import Draft, Mailbox, OutreachMessage, OutreachThread, ShopChat, SideThread
 from .shop_names import is_shared_site, shop_domain
 
 # The two shapes of a thread's link, with any words around it.
@@ -55,8 +55,12 @@ class Shops:
             "pk", "mailbox__kind", "mailbox__address", "external_id", "website", "shop_email"
         ):
             self._by_id[kind, external_id].append((address.lower(), pk))
-            for site in _own_sites(website, email):
+            for site in own_sites(website, email):
                 self._by_site[site].add(pk)
+        for pk, address, external_id in SideThread.objects.values_list(
+            "thread_id", "mailbox__address", "external_id"
+        ):
+            self._by_id[Mailbox.Kind.GMAIL, external_id].append((address.lower(), pk))
 
     def of(self, session: Session) -> Match:
         """The threads this chat may be for. Needs its shop_chat, staff_note and product."""
@@ -74,7 +78,7 @@ class Shops:
         """This thread and every other with its shop: written to at the same address, or with
         the same site of its own."""
         written_to = OutreachThread.objects.filter(shop_email__iexact=thread.shop_email)
-        sites = _own_sites(thread.website, thread.shop_email)
+        sites = own_sites(thread.website, thread.shop_email)
         return {thread.pk, *written_to.values_list("pk", flat=True)}.union(
             *(self._by_site.get(site, set()) for site in sites)
         )
@@ -104,7 +108,7 @@ class Shops:
         return set()
 
 
-def _own_sites(website: str, email: str) -> set[str]:
+def own_sites(website: str, email: str) -> set[str]:
     """The sites that are this shop's alone."""
     sites = {_site(website), _site(shop_domain(email))}
     return {site for site in sites if site and not is_shared_site(site)}
@@ -115,7 +119,7 @@ def is_own_page(thread: OutreachThread, page: str) -> bool:
     site = _site(page)
     return any(
         site == own or site.endswith(f".{own}")
-        for own in _own_sites(thread.website, thread.shop_email)
+        for own in own_sites(thread.website, thread.shop_email)
     )
 
 
@@ -220,10 +224,11 @@ def _may_be_for(threads: Iterable[OutreachThread]) -> Q:
     may_be = Q(pk__in=[])
     for thread in threads:
         may_be |= Q(shop_chat__thread=thread) | _on_its_site(thread)
-        own_id = thread.external_id
-        if thread.mailbox.kind == Mailbox.Kind.GMAIL and own_id.isdecimal():
-            own_id = f"{int(own_id):016x}"
-        for written in {own_id, quote(own_id, safe="")}:
+        ids = [thread.external_id]
+        if thread.mailbox.kind == Mailbox.Kind.GMAIL:
+            ids += thread.side_threads.values_list("external_id", flat=True)
+            ids = [f"{int(one):016x}" if one.isdecimal() else one for one in ids]
+        for written in {*ids, *(quote(one, safe="") for one in ids)}:
             may_be |= Q(name__icontains=written) | Q(staff_note__text__icontains=written)
     return may_be
 
@@ -231,7 +236,7 @@ def _may_be_for(threads: Iterable[OutreachThread]) -> Q:
 def _on_its_site(thread: OutreachThread) -> Q:
     """A wide net again: the chats whose product page may be on the shop's own site."""
     on_site = Q()
-    for site in _own_sites(thread.website, thread.shop_email):
+    for site in own_sites(thread.website, thread.shop_email):
         on_site |= Q(product__product_url__icontains=site)
     return on_site
 
@@ -389,13 +394,6 @@ def ready_changed(session: Session) -> None:
 
     ShopChat.objects.filter(session=session).update(left_out="")
     transaction.on_commit(tasks.keep_drafts.delay)
-
-
-def picked_for(threads: QuerySet[OutreachThread], since: datetime) -> Session | None:
-    """The newest chat made `since` then that staff picked one of these threads for by hand,
-    as Start its ad does."""
-    picked = made_by_staff().filter(shop_chat__thread__in=threads, created_at__gte=since)
-    return picked.order_by("-created_at").first()
 
 
 def on_shared_site(page: str) -> bool:

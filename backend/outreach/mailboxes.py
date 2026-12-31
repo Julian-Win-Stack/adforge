@@ -1,7 +1,8 @@
 """The one way in to a mailbox, whichever kind it is: read what is new, and send a reply in a
-thread. Each kind has a module with `check(mailbox)`, `refresh(thread)` and
-`reply(thread, text, to)`."""
+thread. Each kind has a module with `check(mailbox)`, `refresh(thread)`,
+`reply(thread, text, to)` and `sent_since(thread, since)`."""
 
+from datetime import datetime
 from typing import Protocol
 
 from django.db.models import QuerySet
@@ -18,6 +19,8 @@ class _Mail(Protocol):
     def reply(
         self, thread: OutreachThread, text: str, to: OutreachMessage | None = None
     ) -> OutreachMessage: ...
+
+    def sent_since(self, thread: OutreachThread, since: datetime) -> tuple[int, int]: ...
 
 
 _MAIL: dict[str, _Mail] = {Mailbox.Kind.INSTANTLY: instantly, Mailbox.Kind.GMAIL: gmail}
@@ -79,3 +82,10 @@ def reply(thread: OutreachThread, text: str, to: OutreachMessage | None = None) 
     keep it. It answers the shop's email `to`, or its newest without one. Raises
     errors.NotSent when it didn't go, or may not have."""
     return _MAIL[thread.mailbox.kind].reply(thread, text, to)
+
+
+def sent_since(thread: OutreachThread, since: datetime) -> tuple[int, int]:
+    """How many emails, of any kind, went out since then from the inbox this thread is in, and
+    how many of them no Instantly campaign sent.
+    Raises errors.MailboxDown."""
+    return _MAIL[thread.mailbox.kind].sent_since(thread, since)

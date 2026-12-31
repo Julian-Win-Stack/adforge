@@ -617,12 +617,12 @@ def test_dead_end_a_note_with_one_impossible_part_has_the_rest_done_and_that_par
             ("read_page", {"link": other_product, "target_seconds": None}),
             ("edit_scene", {"scene": 3, "scene_plan": closing}),
         ],
-        "Scene 3 now says it's on sale. The teapot needs an ad of its own: start a new ad for it.",
+        "Scene 3 now says it's on sale. The teapot gets an ad of its own.",
     )
 
     # The impossible part is a can't, naming why; the rest of the note is done.
     refused = last_result("read_page")
-    assert refused.startswith("Refused:") and "start a new ad for that" in refused
+    assert refused.startswith("Refused:") and "the app opens its own chat" in refused
     assert ToolCall.objects.filter(tool="read_page").latest("id").answer == "cant"
     edited = ToolCall.objects.get(tool="edit_scene")
     assert edited.answer == "made", edited.result

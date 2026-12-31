@@ -1188,18 +1188,47 @@ def test_the_word_sizes_and_the_order_for_no_room_match_the_agreed_words() -> No
     )
 
 
+# The words the 5 judged clothes ads were cut with, Dec 29 2026, with the longer shots Julian
+# asked for on Dec 30 (spec #2160).
+def test_the_clothes_ads_cutting_notes_match_the_tested_words() -> None:
+    from agents.beat_note import BEATS_NOTE, NO_BEAT_NOTE
+
+    assert BEATS_NOTE == (
+        "Cutting the clothes ad. The beats of this ad's music, in seconds from the start of the "
+        "ad: {beats}. That is about {tempo} beats a minute.\n"
+        "Give every shot a cut window with set_cut_windows, so that every cut between two "
+        "shots, and the start of the end card, lands on one of these beats. A shot's length is "
+        "the time from the beat it starts on (the first shot starts at 0) to the beat it ends "
+        "on. You choose the beats, and you count a shot's length in seconds, not in beats: a "
+        "look plays 2 to 3 seconds and a close shot or a proof 1.5 to 2, each from one beat to a "
+        "later beat. No shot plays under 1.5 seconds, a few hundredths less to land on its beat "
+        "aside: an ad of shorter shots feels rushed. A line on screen shows while its own shot "
+        "plays, so the shot that carries a line plays long enough for a viewer to read the "
+        "line. That takes the place of the general advice of 2 clean seconds a shot and 1.5 for "
+        "the opening. Inside each clip, choose the stretch where the piece looks best and the "
+        "movement is clearest, and leave out a first or last moment that looks stiff or wrong.\n"
+        "The app never moves a cut. Its answer says how far each cut is from the nearest beat, "
+        "so you can adjust and call it again. In this ad a cut may trim the key moment: the app "
+        "says so and keeps your cut."
+    )
+    assert NO_BEAT_NOTE == (
+        "The app found no steady beat in this track. You can make a new track with a clearer "
+        "beat, or cut by eye."
+    )
+
+
 # Julian judged the try-on on 3 paid ads and gave one fix, Dec 26 2026 (spec #2148): the person
 # wears the clothes in every scene, and no scene is the shop's own photo. The first note also
 # closes saved page answers, so it stays recognizable on replay.
 def test_the_three_try_on_notes_match_the_words_julian_judged() -> None:
-    from jobs.picture_rules import BEFORE_IDEAS, CLOTHES_BEFORE_IDEAS
+    from jobs.picture_rules import BEFORE_IDEAS, OLD_CLOTHES_BEFORE_IDEAS
     from jobs.try_on_notes import (
         TRY_ON_BEFORE_IDEAS,
         TRY_ON_PICK_PICTURES_NOTE,
         TRY_ON_PLAN_NOTE,
     )
 
-    assert CLOTHES_BEFORE_IDEAS == f"{BEFORE_IDEAS}\n{TRY_ON_BEFORE_IDEAS}"
+    assert OLD_CLOTHES_BEFORE_IDEAS == f"{BEFORE_IDEAS}\n{TRY_ON_BEFORE_IDEAS}"
     assert TRY_ON_BEFORE_IDEAS == (
         "This product is clothes a person wears, so idea 1 on the card is a try-on, and it is "
         "your pick. A try-on is one person in one ordinary room, already dressed in the clothes, "
@@ -1271,4 +1300,223 @@ def test_the_three_try_on_notes_match_the_words_julian_judged() -> None:
         "lightly along it. When the clothes carry a print, the viewer reads it in its close "
         "scene; in the other scenes it stays flat and toward the camera. Keep the idea's lines on "
         "screen, each on the scene it was written for, and a review line word for word."
+    )
+
+
+# Julian judged the clothes ad's words on 5 real ads beside their try-ons, Dec 29 2026 (spec
+# #2160): the new way won on at least 4 of the 5 products. The longer shots are his of Dec 30.
+def test_the_clothes_ad_notes_match_the_words_julian_judged() -> None:
+    from agents.plan_card import A_CLOTHES_AD
+    from agents.plan_tools import CLOTHES_AD_ADVICE
+    from jobs.clothes_ad_notes import (
+        CLOTHES_AD_BEFORE_IDEAS,
+        CLOTHES_AD_PICK_PICTURES_NOTE,
+        CLOTHES_AD_PLAN_NOTE,
+    )
+    from jobs.picture_rules import BEFORE_IDEAS, CLOTHES_BEFORE_IDEAS
+
+    assert CLOTHES_BEFORE_IDEAS == f"{BEFORE_IDEAS}\n{CLOTHES_AD_BEFORE_IDEAS}"
+    assert CLOTHES_AD_BEFORE_IDEAS == (
+        "This product is clothes a person wears, so idea 1 on the card is the clothes ad, and "
+        "it is your pick. The goal of the clothes ad is to show how beautiful the piece is on a "
+        "person, so that the viewer wants it. Test every shot and every line against that: does "
+        "it make someone want this piece? What does not is left out. The ad shows one person "
+        "wearing the piece where it belongs and looks its best. The piece is on from the first "
+        "frame and in every shot. Nobody talks. Music with a clear beat plays, and the ad is "
+        "many short shots cut on that beat. A thin story may carry it, such as leaving the "
+        "house to go out, and it stays thin: it only gives the person a reason to move and the "
+        "ad a reason to change places.\n"
+        "First find what is special about this piece, before you write a shot. Read the page's "
+        "words and look at its photos: the photos show things the words leave out, such as the "
+        "cut, a trim, the stitching or how a collar sits. For each one, note where you found "
+        "it. How a part looks may come from a photo. A claim (a fabric, stretch, a number, what "
+        "it does) comes only from the page's words. Then sort each one by how a picture can "
+        "show it:\n"
+        "- The eye can see it up close with no line to explain it (a trim, a print, hardware, a "
+        "seam, the cut): it gets a close shot, and only if a shop photo shows it.\n"
+        "- A movement of the body proves it (stretch, room to move, how it hangs, swings or "
+        "keeps its shape): it gets a proof shot, the movement done for real in the place. For "
+        "invented stretch trousers: a deep crouch to tie a shoe.\n"
+        "- Neither shows it (how it is made, how long it lasts, a practical detail the eye "
+        "cannot check): it gets no shot. A hand on plain cloth under a claim proves nothing.\n"
+        "Keep the ones that make a buyer want to wear this piece. A practical detail that does "
+        "not make it look better to wear can stay out of the ad. A plain piece has little for a "
+        "close shot: it gets more shots of the whole look moving and more proof shots, and one "
+        "close shot or none.\n"
+        "Where it is: you choose. Pick the place or places where this piece belongs and looks "
+        "its best: what the page says it is for, and a background whose colours and light set "
+        "the piece off. The place can change during the ad when that shows the piece better, "
+        "and one place is fine when it does not.\n"
+        "Its shots: 6 or 7, a look on screen for 2 to 3 seconds and a close shot or a proof for "
+        "1.5 to 2, about 14 seconds in all, 17 to 18 with the end card. No shot plays under 1.5 "
+        "seconds: a viewer needs that long to take a shot in, and an ad of shorter shots feels "
+        "rushed. The same person "
+        "wears the same clothes in every one, and every shot is a new picture drawn with the "
+        "clothes on that person in that shot's place. Each shot is one of three kinds:\n"
+        "- A look: the whole piece on the person as they move through the place, full length or "
+        "from the knees up. The first shot is a look and the last is a look.\n"
+        "- A close shot of one thing the eye can see, worn, while the person carries on. The "
+        "camera is close, the part fills the frame and the fabric stays still. A part a hand "
+        "uses is used once, such as a hand sliding into the hidden pocket. Hands never pull or "
+        "stretch the fabric, because the video model redraws fabric that is pulled. The shop's "
+        "photo of that part is what its picture is drawn from.\n"
+        "- A proof: the one body movement that shows a claim, seen wide enough to read.\n"
+        "Every shot earns its place: the viewer sees something in it that no other shot shows. "
+        "Two shots never show the same thing from the same distance. Open on the strongest "
+        "look, mix the kinds, and end on the piece seen whole.\n"
+        "Each shot is one simple movement that is already under way in its first frame and "
+        "still going in its last: walking, taking the stairs, pushing a door open, swinging a "
+        "leg over a bike. Nothing has to start or finish inside a shot, because the edit keeps "
+        "the best 1.5 to 3 seconds of each clip. The person is alive in it: head up, eyes on where "
+        "they are going or on what they are doing, never down at the clothes or the floor. "
+        "Nobody turns within a shot: the video model invents any side that the starting picture "
+        "does not show, so the camera sees only a side a shop photo shows.\n"
+        "Lines on screen: one or two in the whole ad, and the end card. A line goes only on the "
+        "shot whose picture proves it while it is read, such as '4-way stretch' over the "
+        "crouch. It is a fact from the page in a few words, with claims, numbers and materials "
+        "in the shop's own wording. It never names what the picture already shows, and most "
+        "shots have none. When the page has reviews, one of the lines may be a real review, or "
+        "a part of one, word for word, on the last shot.\n"
+        "The clothes ad has at most a thin story, so the advice above about the want, the story "
+        "order, the two pictures test, what the person misses and the change do not apply to "
+        "it. In its boxes: write 'Clothes ad' in kind and 'product shots' in story_shape. In "
+        "why_it_matters, list the special things you found, and for each one where you found it "
+        "(the page's words or which photo) and which it got: a close shot, a proof shot, a "
+        "line, or nothing. In proof, say for each shot its kind, its place, what it shows that "
+        "no other shot shows, and why it makes someone want the piece. Write 'product shots, "
+        "thin story' in buyer_moment, belief, change, sentence and two_pictures_test, and tell "
+        "the shots in story, in order, with each one's place.\n"
+        "The other two ideas are chosen as said above, with the clothes ad in the place of one "
+        "story. When the shop owner asked for something else, such as product shots only or no "
+        "people, their words decide."
+    )
+    assert A_CLOTHES_AD == "This idea is the clothes ad: short shots, not a story."
+    assert CLOTHES_AD_PICK_PICTURES_NOTE == (
+        "Now give each shot of the picked idea its picture, without rewriting the idea around the "
+        "pictures. In this ad every shot, the close ones too, is made the fifth way above: a new "
+        "picture drawn with draw_product_shots, showing the ad's own person wearing the clothes in "
+        "that shot's place. The shop's photo that best shows the part the shot is about goes in "
+        "photo_this_way: the drawing starts from it and is checked against it, and the photo "
+        "itself is not the shot. This holds also when that photo shows the clothes flat, on a "
+        "stand or on another person: draw them worn by the ad's person. In every scene the clothes "
+        "fill the frame: full length means the person in the clothes takes up the height of the "
+        "frame, and close means the part does."
+    )
+    assert CLOTHES_AD_PLAN_NOTE == (
+        "Planning the clothes ad. One person, the same in every shot, wearing the clothes in every "
+        "shot, in the idea's place or places. Describe each place once and use the same words for "
+        "every shot in it, so the pictures of one place match. Plan each look at 2.5 "
+        "seconds and each close shot or proof at 1.5 to 2: the video model's shortest clip is 3 "
+        "seconds, and at the edit you keep 2 to 3 seconds of a look's clip and 1.5 to 2 of a "
+        "close shot's or a proof's, and cut on the beat. So each shot's action is one simple "
+        "movement already under way in the first frame and still going at the end, with nothing "
+        "that has to start or finish. In a look, the person is as tall as the frame allows and "
+        "moves through the place. In a close shot, the camera is close on the one part, the part "
+        "fills the frame, the fabric stays still and the person carries on. In a proof, the body "
+        "does the one movement that shows the claim, seen wide enough to read. The person's head "
+        "is up and their eyes are on where they are going or on what they are doing, off to one "
+        "side of the camera, never on the clothes or the floor. Nobody turns within a shot. When "
+        "the clothes carry a print, the viewer reads it in its close shot; in the other shots it "
+        "stays flat and toward the camera.\n"
+        "Lines: keep the idea's one or two lines, each on the shot that proves it, and a review "
+        "line word for word. Every other shot stays clean. In this ad that takes the place of the "
+        "general advice about a line on the first shot and about 3 to 5 lines an ad.\n"
+        "Key moment: name the strongest look as the plan's key moment.\n"
+        "Music: write the music box for a track with a clear, steady beat a viewer could tap along "
+        "to, heard from the first second. Name the style that fits the piece and where it is worn, "
+        "a tempo between about 100 and 125 beats a minute, drums or percussion that mark every "
+        "beat, no slow opening and no change of tempo. In this ad that takes the place of the "
+        "music box's advice to say what changes at which second and to lift on the key moment: the "
+        "beat stays even from start to end. When the track is made, the app finds its beats and "
+        "gives you their times before you choose the cuts."
+    )
+    assert CLOTHES_AD_ADVICE == "\n\n" + (
+        "This plan is the clothes ad, so two facts about the picture model matter for it. It draws "
+        "each starting picture on its own, so the same clothes can come out longer or shorter from "
+        "shot to shot: read in the shop's photos where the clothes end on the body (the hem, the "
+        "sleeves, the legs), and say it in the same words in every picture request that shows them "
+        "worn, such as 'the hem ends at mid-thigh, the sleeves end at the wrist'. And it draws the "
+        "rest of the person afresh too, so across places the hair, the shoes and whatever else "
+        "they wear with the piece can change: describe those once, in plain words, and repeat the "
+        "same words in every picture request. In each request say what the person is in the middle "
+        "of doing and where they are heading, with the head up and the eyes on that, off to one "
+        "side of the camera."
+    )
+
+
+# The general people notes with one passage changed, because the clothes ad's edit keeps only a
+# part of each clip (spec #2160).
+def test_the_clothes_ad_changes_one_passage_of_each_people_note() -> None:
+    from jobs.picture_rules import (
+        BEFORE_FILM_FACT,
+        CLOTHES_AD_ACTION,
+        CLOTHES_AD_PEOPLE_BEFORE_FILM,
+        CLOTHES_AD_PEOPLE_BEFORE_PLAN,
+        CLOTHES_AD_PEOPLE_FILM_FACT,
+        PEOPLE_BEFORE_FILM,
+        PEOPLE_BEFORE_PLAN,
+    )
+
+    assert CLOTHES_AD_ACTION == (
+        "Each action is one real movement that is going on through the whole shot (walking, "
+        "climbing, reaching, riding): a shot written as noticing, hesitating, checking or not "
+        "managing films as mime."
+    )
+    general_action = (
+        "Each action is something that gets done within the shot's seconds: a shot written as "
+        "noticing, hesitating, checking or not managing films as mime."
+    )
+    assert PEOPLE_BEFORE_PLAN.count(general_action) == 1
+    assert CLOTHES_AD_PEOPLE_BEFORE_PLAN == PEOPLE_BEFORE_PLAN.replace(
+        general_action, CLOTHES_AD_ACTION
+    )
+    general_seconds = (
+        "Fill the clip's seconds with small real movements in time order (a breath, a shift of "
+        "weight, a hand pushing hair back, reaching for the next thing)."
+    )
+    assert PEOPLE_BEFORE_FILM.count(general_seconds) == 1
+    assert CLOTHES_AD_PEOPLE_BEFORE_FILM == PEOPLE_BEFORE_FILM.replace(
+        general_seconds,
+        "In this ad the edit keeps only the best 1.5 to 3 seconds of the clip, so write one simple "
+        "movement that is going from the first frame to the last at an even pace, with no start, "
+        "no stop and no second action. The head stays up and the eyes stay on where the person is "
+        "heading.",
+    )
+    assert CLOTHES_AD_PEOPLE_FILM_FACT == f"{BEFORE_FILM_FACT}\n{CLOTHES_AD_PEOPLE_BEFORE_FILM}"
+
+
+# Until Dec 30 2026 the clothes ad had about 8 shots, some of 1 second. An ad from an idea saved
+# before then keeps every word its chat was given (ADR 0026).
+def test_an_older_clothes_ad_keeps_every_word_it_was_given() -> None:
+    from hashlib import sha256
+
+    from agents.beat_note import DEC29_BEATS_NOTE
+    from jobs import clothes_ad_notes, picture_rules
+
+    # A changed hash means an edit to a current text reached its older copy: write that copy out
+    # in full as it was, and leave the hash here.
+    sent = {
+        picture_rules.DEC29_CLOTHES_BEFORE_IDEAS: "9c8d8e132957858c",
+        clothes_ad_notes.DEC29_CLOTHES_AD_PLAN_NOTE: "ff2e98120bd7ec45",
+        picture_rules.DEC29_CLOTHES_AD_PEOPLE_FILM_FACT: "2c66cf56e66a2385",
+        picture_rules.DEC29_CLOTHES_AD_PEOPLE_BEFORE_FILM: "e109ad7bf8aeb469",
+        DEC29_BEATS_NOTE: "871c0e96b27521a1",
+    }
+    for words, was in sent.items():
+        assert sha256(words.encode()).hexdigest()[:16] == was, words[:80]
+
+
+# Julian approved a key moment that does not block a short cut in the clothes ad, and its first
+# look without the length check, Dec 29 2026 (spec #2160).
+def test_the_clothes_ads_cuts_are_told_in_the_words_julian_approved() -> None:
+    from agents.producer_versions import CHECK_FRAMES, CHECK_FRAMES_AND_LENGTH
+    from jobs.key_moment import trim_fact
+
+    assert trim_fact(3, (1, 2.5), (0.2, 1.4)) == (
+        "Scene 3's key moment is at clip seconds 1 to 2.5, and this window plays 0.4 seconds "
+        "of it. The window is kept."
+    )
+    assert CHECK_FRAMES == "Check for black or frozen frames."
+    assert CHECK_FRAMES_AND_LENGTH == (
+        "Check for black or frozen frames and a length more than half a second off the target."
     )

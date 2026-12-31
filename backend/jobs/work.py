@@ -65,15 +65,18 @@ from gateway.types import (
     UnusableReply,
 )
 from jobs.ad_photos import photos_for_ad
+from jobs.clothes_ad import makes_clothes_ad
 from jobs.music_mix import DEFAULT_MUSIC_MIX, MusicMix
 from jobs.notices import warnings_for_ad
 
 from . import (
+    ad_beats,
     ad_words,
     as_the_product,
     assembly,
     auto_fix,
     clip_judge,
+    clothes_ad,
     cut_out,
     firecrawl,
     joined_pages,
@@ -2111,7 +2114,7 @@ def run_checks(job: Job, *, save_review: bool = True) -> PlanReview:
     scenes = list(job.scenes.all())
     duration = ad_seconds(
         [_estimated_scene_seconds(scene) for scene in scenes],
-        end_card_seconds=job.words_page["end_card_seconds"] if job.words_page else END_CARD_SECONDS,
+        end_card_seconds=end_card_seconds_of(job),
     )
     timing = [finding for scene in scenes if (finding := _line_length_finding(scene))]
     if save_review and not timing and job.status != Job.Status.READY_TO_RENDER:
@@ -2366,6 +2369,21 @@ def music_seconds(job: Job) -> int:
     return math.ceil(seconds)
 
 
+def end_card_seconds_of(job: Job) -> float:
+    """How long the ad's end card plays: as its words page says, else the usual length."""
+    return job.words_page["end_card_seconds"] if job.words_page else END_CARD_SECONDS
+
+
+def plays_clip_sound(scene: Scene, clip: ProducedItem | None) -> bool:
+    """Whether the ad plays the sound of this scene's clip: the owner's own footage says so
+    itself, any other clip follows its scene."""
+    if clip is None:
+        return False
+    if (footage := (clip.sent or {}).get(OWNER_FOOTAGE)) is not None:
+        return bool(footage["sound"])
+    return _keeps_clip_sound(scene)
+
+
 def _keeps_clip_sound(scene: Scene) -> bool:
     # Legacy silent scenes used their filming path for the sound choice.
     return scene.sound != "music" if scene.sound else scene.kind != Scene.Kind.SILENT
@@ -2420,19 +2438,33 @@ def use_music_again(job: Job, music: ProducedItem) -> ProducedItem:
     """Make music made before the ad's music again, as its next version, without paying for
     it again: the ad's music is always its latest version."""
     assert music.seconds is not None, "saved music has a measured length"
-    return _keep_music(job, music.file, music.text, music.seconds)
+    # A failed look is not carried over: this version is looked at afresh.
+    found = music.beats if ad_beats.saved(music) is not None else None
+    return _keep_music(job, music.file, music.text, music.seconds, beats=found)
 
 
-def _keep_music(job: Job, file: str, prompt: str, seconds: float) -> ProducedItem:
+def _keep_music(
+    job: Job,
+    file: str,
+    prompt: str,
+    seconds: float,
+    *,
+    beats: dict[str, Any] | None = None,
+) -> ProducedItem:
+    """`beats` are the ones already found in this file, when it was the ad's music before."""
     last = job.produced.filter(kind=ProducedItem.Kind.MUSIC).aggregate(last=Max("version"))
-    return ProducedItem.objects.create(
+    music = ProducedItem.objects.create(
         job=job,
         kind=ProducedItem.Kind.MUSIC,
         version=(last["last"] or 0) + 1,
         file=file,
         seconds=seconds,
         text=prompt,
+        beats=beats,
     )
+    if makes_clothes_ad(job):
+        ad_beats.of_track(music)
+    return music
 
 
 # How a product photo is labelled for a model that picks one of them.
@@ -4940,7 +4972,10 @@ def _same_cut_window(first: tuple[float, float], second: tuple[float, float]) ->
 
 
 def key_moment_cut_problem(job: Job, scenes: list[SceneCut], timeline: AdTimeline) -> str:
-    """A join must retain the mark for the current key-moment clip."""
+    """A join must retain the mark for the current key-moment clip. The clothes ad's cuts may
+    trim it, so nothing here stops them (set_cut_windows says when a window it is given does)."""
+    if clothes_ad.makes_clothes_ad(job):
+        return ""
     for part, cut in zip(scenes, timeline.cuts, strict=True):
         scene, clip = part.scene, part.clip
         if scene.pk != job.key_moment_id or clip is None or scene.key_moment_seconds is None:
@@ -5070,11 +5105,7 @@ def ad_timeline(
                 f"Scene {scene.number}'s cut stays within its clean seconds "
                 f"{clean[0]:g} to {clean[1]:g}."
             )
-        sound = clip is not None and (
-            bool(footage["sound"])
-            if (footage := (clip.sent or {}).get(OWNER_FOOTAGE)) is not None
-            else _keeps_clip_sound(scene)
-        )
+        sound = plays_clip_sound(scene, clip)
         sounded.append(sound)
         if sound:
             words = transcript.words if transcript is not None else []
@@ -5138,7 +5169,7 @@ def ad_timeline(
 
     no_footage = [part.clip is None for part in scenes]
     align_with_words = bool(page) or any(no_footage)
-    end_card_seconds = page["end_card_seconds"] if page else END_CARD_SECONDS
+    end_card_seconds = end_card_seconds_of(job)
     repeat_music = assembly.music_can_repeat(has_words_layer=bool(page), has_speech=any(sounded))
     music_timing = None
     if music is not None and repeat_music:

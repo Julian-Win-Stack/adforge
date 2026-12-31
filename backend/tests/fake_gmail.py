@@ -25,7 +25,15 @@ class Mail:
 
     def says(self, phrase: str) -> bool:
         """Gmail finds whole words only: "video ad" is not in "3 video ads"."""
-        return bool(re.search(rf"\b{phrase}\b", " ".join(self.raw.decode().split()).lower()))
+        return not phrase or bool(
+            re.search(rf"\b{phrase}\b", " ".join(self.raw.decode().split()).lower())
+        )
+
+    def is_from(self, sender: str) -> bool:
+        address = parseaddr(message_from_bytes(self.raw)["From"])[1]
+        return address == sender or re.split("[@.]", address)[-len(sender.split(".")) :] == (
+            sender.split(".")
+        )
 
 
 @dataclass
@@ -119,10 +127,18 @@ class _Imap(socketserver.StreamRequestHandler):
         kind, _, words = rest.partition(" ")
         if kind == "X-GM-THRID":
             found = [m for m in gmail.mails if m.thread == int(words)]
+        elif shops := re.fullmatch(r'"\{((?:from:\S+ ?)+)\} after:(\d+)"', words):
+            found = [
+                m
+                for m in gmail.mails
+                if any(m.is_from(one.removeprefix("from:")) for one in shops[1].split())
+                and m.at.timestamp() > int(shops[2])
+            ]
         else:
-            asked = re.fullmatch(r'"in:sent \{(.+)\}(?: after:(\d+))?"', words)
+            asked = re.fullmatch(r'"in:sent(?: \{(.+)\})?(?: after:(\d+))?"', words)
             assert asked, words
-            phrases = re.findall(r'\\"(.+?)\\"', asked[1])
+            # Every email says nothing.
+            phrases = re.findall(r'\\"(.+?)\\"', asked[1]) if asked[1] else [""]
             since = int(asked[2] or 0)
             found = [
                 m

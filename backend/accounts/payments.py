@@ -251,8 +251,16 @@ def charge_saved_card(
     )
 
 
-def paid_charge(*, customer_id: str, card_ref: str) -> str | None:
-    """The id of a charge that already succeeded for `card_ref` on the Customer, or None.
+@dataclass(frozen=True)
+class PaidCharge:
+    """A charge Stripe already made, and the whole dollars it took."""
+
+    payment_id: str
+    dollars: int
+
+
+def paid_charge(*, customer_id: str, card_ref: str) -> PaidCharge | None:
+    """A charge that already succeeded for `card_ref` on the Customer, or None.
     Asked before every charge: a charge Stripe made whose answer never reached the app
     (a timeout, a worker that died) is found here and never made twice, also after Stripe
     has forgotten its idempotency key (24 hours). Listing is used, not Stripe's search,
@@ -264,5 +272,5 @@ def paid_charge(*, customer_id: str, card_ref: str) -> str | None:
     for intent in intents.auto_paging_iter():
         metadata = intent.metadata.to_dict() if intent.metadata else {}
         if metadata.get("card") == card_ref and intent.status == "succeeded":
-            return intent.id
+            return PaidCharge(intent.id, intent.amount // 100)
     return None

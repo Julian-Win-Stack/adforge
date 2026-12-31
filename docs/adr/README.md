@@ -31,7 +31,7 @@ so you can follow how the design changed.
 | [0025](0025-run-the-producer-on-claude-opus.md) | Dec 6 | The Producer runs on Claude Opus 5.5 | [0026](0026-keep-the-producer-conversation-append-only.md) (conversation handling) |
 | [0026](0026-keep-the-producer-conversation-append-only.md) | Dec 6 | The Producer adds to its conversation between Claude summaries | |
 | [0027](0027-no-limit-on-tool-calls-per-owner-message.md) | Dec 7 | No limit on the Producer's tool calls per owner message | |
-| [0028](0028-silent-clips-play-to-the-kept-end.md) | Dec 9 | Silent clips play to the end the Producer kept; music never moves a cut | |
+| [0028](0028-silent-clips-play-to-the-kept-end.md) | Dec 9 | Silent clips play to the end the Producer kept; music never moves a cut | Added to by [0068](0068-tell-the-beats-and-let-the-producer-pick-every-cut.md) |
 | [0029](0029-real-photo-first-for-product-only-shots.md) | Dec 9 | Product-only shots start from the shop photo that shows them; a plain photo gets a new place; reverses #1142's push | |
 | [0030](0030-one-look-line-per-product.md) | Dec 10 | One look line per product, written by code from the real photos, added to every product drawing | |
 | [0031](0031-wide-guide-picture-then-each-shot-at-full-size.md) | Dec 10 | The wide picture is a guide; each product shot is drawn alone at full size | [0037](0037-draw-a-product-shot-bare-first-with-no-wide-guide.md) |
@@ -43,7 +43,8 @@ so you can follow how the design changed.
 | [0037](0037-draw-a-product-shot-bare-first-with-no-wide-guide.md) | Dec 14 | A drawn product shot is drawn bare first, with no wide guide picture | |
 | [0038](0038-take-paste-by-default-off-main.md) | Dec 14 | Paste by default taken off main; the bare-first drawing stays | Supersedes 0036 |
 | [0039](0039-old-pictures-leave-the-producers-chat-on-bedrock.md) | Dec 15 | Old pictures leave the Producer's chat where pictures go inside the request | Amends 0026 |
-| [0040](0040-draw-pictures-on-image-2-6-with-azure-on-2-5.md) | Dec 16 | Pictures are drawn on gpt-image-2.6-sunburst; the Azure money fallback stays on 2.5 | |
+| [0040](0040-draw-pictures-on-image-2-6-with-azure-on-2-5.md) | Dec 16 | Pictures are drawn on gpt-image-2.6-sunburst; the Azure money fallback stays on 2.5 | [0071](0071-draw-pictures-on-azure-first.md), in part |
+| [0072](0072-the-app-opens-another-products-chat.md) | Dec 30 | The app opens another product's chat by itself and moves the shop there; no shop is told to start one | |
 | [0041](0041-give-model-facts-before-the-producer-writes.md) | Dec 16 | Give model facts before writing and start product shots from the photo chosen in the plan | |
 | [0042](0042-tell-the-producer-how-people-are-written-at-four-moments.md) | Dec 17 | Tell the Producer how people are written at four moments | |
 | [0044](0044-plan-product-shots-from-real-pictures.md) | Dec 18 | Plan product shots from real pictures first and explain the five ways to make a shot | Extends 0041 |
@@ -55,7 +56,7 @@ so you can follow how the design changed.
 | [0053](0053-write-the-story-first-and-pick-pictures-at-the-plan.md) | Dec 22 | The Producer writes the ideas story first and gives shots their pictures at the plan | [0062](0062-build-every-story-on-the-buyers-want.md), in part |
 | [0054](0054-find-a-shops-product-page-by-web-search.md) | Dec 22 | A shop's product page is found by AI web search, checked by code, with the shop's own list as backup | |
 | [0055](0055-a-shops-own-link-opens-its-account-without-a-password.md) | Dec 22 | A shop's own link signs any browser into the one account it made, with no password, and into no other | |
-| [0056](0056-one-automatic-email-only-and-code-decides-if-it-goes.md) | Dec 22 | The reply to a clear yes is the only email sent to a shop without Julian, and code, not the model, decides if it goes | |
+| [0056](0056-one-automatic-email-only-and-code-decides-if-it-goes.md) | Dec 22 | The reply to a clear yes is the only email sent to a shop without Julian, and code, not the model, decides if it goes | [0070](0070-a-silent-shop-gets-one-follow-up-by-itself.md), in part |
 | [0057](0057-an-email-to-a-shop-waits-as-a-draft-and-code-puts-its-links-in.md) | Dec 22 | Every other email waits as a draft for Julian; a model writes the words, code puts in the links, and Julian picks between chats | [0060](0060-julian-steers-a-draft-with-a-note-per-shop.md), in part |
 | [0058](0058-one-ad-by-itself-for-a-shop-that-wants-its-video.md) | Dec 22 | A shop that wants its video and starts no ad in 10 minutes gets one made by itself, once ever; it waits on To send | |
 | [0059](0059-two-products-shown-together-are-one-product-with-two-pieces.md) | Dec 22 | A second product page joins the chat's one product as a second piece, so both get every photo, look and check the product gets | |
@@ -66,6 +67,11 @@ so you can follow how the design changed.
 | [0064](0064-a-storys-length-comes-from-its-parts.md) | Dec 25 | A story's length comes from its parts, every shot changes something, and the feeling shows in what someone does after the change | Amends 0062; amended by [0065](0065-decide-what-is-missed-and-why-to-buy-before-the-story.md) |
 | [0065](0065-decide-what-is-missed-and-why-to-buy-before-the-story.md) | Dec 26 | What the buyer misses and why to buy at this price are decided before the story, and each shot says what it is for before it is written | Amends 0064 |
 | [0066](0066-fold-activity-when-it-is-read-never-when-it-is-stored.md) | Dec 26 | Everything a shop does is stored as it happened and joined only when read; typed words, copied text and file names are never kept | |
+| [0067](0067-a-link-sent-to-the-wrong-shop-is-told-and-locks-on-a-press.md) | Dec 29 | One shop's link in an email to another is told to Julian; only his press locks the link or writes the right email | |
+| [0068](0068-tell-the-beats-and-let-the-producer-pick-every-cut.md) | Dec 29 | The app finds the music's beats and tells them, and the Producer picks every cut; the clothes ad takes the try-on's place in new chats | Adds to [0028](0028-silent-clips-play-to-the-kept-end.md); amended by [0069](0069-tell-the-clothes-ad-longer-shots-and-keep-the-apps-floor.md) |
+| [0069](0069-tell-the-clothes-ad-longer-shots-and-keep-the-apps-floor.md) | Dec 30 | The clothes ad has 6 or 7 shots and the Producer is told none plays under 1.5 seconds; the app's floor stays 1 second | Amends [0068](0068-tell-the-beats-and-let-the-producer-pick-every-cut.md) |
+| [0070](0070-a-silent-shop-gets-one-follow-up-by-itself.md) | Dec 30 | A shop silent after its video gets one follow-up by itself, with fixed words and code deciding when | |
+| [0071](0071-draw-pictures-on-azure-first.md) | Dec 30 | Pictures are drawn on Azure first (2.6, then 2.5); OpenAI draws only for shop owners' accounts, or after Azure's safety filter refused | Replaces [0040](0040-draw-pictures-on-image-2-6-with-azure-on-2-5.md) in part |
 
 All dates are 2026. "Since" is when the page first appears in this repository. The repository's
 history starts on Oct 19, so a decision made before then shows "Oct 19 or earlier".

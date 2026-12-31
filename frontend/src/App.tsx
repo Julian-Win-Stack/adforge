@@ -30,8 +30,8 @@ import { StartPage } from "./StartPage";
 import { WatchPage, watchCode } from "./WatchPage";
 import { ConnectionsDialog, connectionsInPath } from "./Connections";
 import { ShopWritingDialog, writingInPath, type AddedRule } from "./ShopWriting";
-import { ToSendDialog, toSendInPath } from "./ToSend";
-import { DevNotePage, DevNotesList, devNotesInPath, spotInQuery, type ChatSpot } from "./DevNotes";
+import { ToSendDialog, toSendInPath, type ToSendKept } from "./ToSend";
+import { DevNotePage, DevNotesList, devNotesInPath, adInQuery, type ChatAd } from "./DevNotes";
 import {
   listFolders,
   listSessions,
@@ -166,11 +166,11 @@ function AccountApp() {
   const [writingLink] = useState(writingInPath);
   const [toSendLink] = useState(toSendInPath);
   const [devNotesLink] = useState(devNotesInPath);
-  // A dev note's Go to chat link: `/chats/<id>?ad=N&version=V&scene=S` (spec #1974).
-  const [spotLink] = useState(() => {
+  // A dev note's Go to chat link: `/chats/<id>?ad=N&version=V` (spec #1974).
+  const [adLink] = useState(() => {
     const chat = chatInPath();
-    const spot = chat === null ? null : spotInQuery();
-    return chat !== null && spot !== null ? { chat, spot } : null;
+    const onScreen = chat === null ? null : adInQuery();
+    return chat !== null && onScreen !== null ? { chat, onScreen } : null;
   });
   const [error, setError] = useState<string | null>(null);
   useOpenChat(openId, kept?.email);
@@ -333,7 +333,7 @@ function AccountApp() {
             writingLink={writingLink}
             toSendLink={toSendLink}
             devNotesLink={devNotesLink}
-            spotLink={spotLink}
+            adLink={adLink}
             backFromCard={backFromCard}
             onCardChecked={() => setBackFromCard(null)}
             onPasswordSet={signedIn}
@@ -359,7 +359,7 @@ function Workspace({
   writingLink = false,
   toSendLink = false,
   devNotesLink = null,
-  spotLink = null,
+  adLink = null,
   backFromCard = null,
   onCardChecked,
   onPasswordSet,
@@ -385,9 +385,9 @@ function Workspace({
   /** The page was opened at `/to-send`: staff see To send at once. */
   toSendLink?: boolean;
   /** The page was opened at `/dev-notes` or `/dev-notes/<id>`: staff see it at once. */
-  devNotesLink?: { note: number | null } | null;
-  /** The page was opened at a chat's spot from a dev note: staff see that spot. */
-  spotLink?: ChatSpot | null;
+  devNotesLink?: { note: string | null } | null;
+  /** The page was opened at a chat's ad from a dev note: staff see that ad. */
+  adLink?: ChatAd | null;
   /** Where Stripe's card page sent the shop back to, which checks for the card. */
   backFromCard?: BackFromCard | null;
   /** The check on the way back from Stripe has answered: its line shows only that once. */
@@ -409,6 +409,7 @@ function Workspace({
   /** A note about one shop on its way to the rules for every shop. */
   const [addedRule, setAddedRule] = useState<AddedRule | null>(null);
   const [seeingToSend, setSeeingToSend] = useState(account.is_staff && toSendLink);
+  const [toSendKept, setToSendKept] = useState<ToSendKept | null>(null);
   const [seeingActivity, setSeeingActivity] = useState<ActivityLink | null>(() =>
     account.is_staff ? activityLink : null,
   );
@@ -429,14 +430,14 @@ function Workspace({
   // Staff's dev notes (spec #1974): the list (note null) or one note's page, and whether the
   // page was opened from the list.
   const [seeingDevNotes, setSeeingDevNotes] = useState<{
-    note: number | null;
+    note: string | null;
     fromList: boolean;
   } | null>(() =>
     account.is_staff && devNotesLink ? { note: devNotesLink.note, fromList: false } : null,
   );
-  // The spot a dev note's link opens in its chat; each Go to chat is a new request.
-  const [chatSpot, setChatSpot] = useState<(ChatSpot & { request: number }) | null>(() =>
-    account.is_staff && spotLink ? { ...spotLink, request: 0 } : null,
+  // The ad a dev note's link opens in its chat; each Go to chat is a new request.
+  const [chatAd, setChatAd] = useState<(ChatAd & { request: number }) | null>(() =>
+    account.is_staff && adLink ? { ...adLink, request: 0 } : null,
   );
   // The account's free ad limit for the meter (ticket #1585): first as the server said who
   // is signed in, then as the open chat of their own or the card check last heard it.
@@ -641,7 +642,7 @@ function Workspace({
 
   /** A list lying over the chat is put away once a session is picked. */
   function go(sessionId: string | null) {
-    setChatSpot(null);
+    setChatAd(null);
     setCameFrom(null);
     setStartNote(null);
     // New chat, pressed while on a new chat, keeps what is typed there.
@@ -695,16 +696,16 @@ function Workspace({
     }
   }
 
-  /** A dev note's Go to chat: the chat opens at the note's spot. */
-  function goToSpot(to: ChatSpot) {
+  /** A dev note's Go to chat: the chat opens at the ad and version last typed on. */
+  function goToAd(to: ChatAd) {
     setSeeingDevNotes(null);
     setCameFrom(null);
-    setChatSpot((before) => ({ ...to, request: (before?.request ?? 0) + 1 }));
+    setChatAd((before) => ({ ...to, request: (before?.request ?? 0) + 1 }));
     setOpenId(to.chat);
     setListOver(false);
   }
   const typedIn = openId === null ? startWith : null;
-  const spotHere = chatSpot !== null && chatSpot.chat === openId ? chatSpot : null;
+  const adHere = chatAd !== null && chatAd.chat === openId ? chatAd : null;
 
   /** The session list's copy opens the new session below its source, named after it. */
   function openCopy(original: Session, copy: Session) {
@@ -762,7 +763,9 @@ function Workspace({
       {seeingToSend && (
         <ToSendDialog
           notRead={outreach.summary?.not_read}
-          onClose={() => {
+          kept={toSendKept}
+          onClose={(kept) => {
+            setToSendKept(kept);
             setSeeingToSend(false);
             outreach.refresh();
           }}
@@ -795,7 +798,7 @@ function Workspace({
           <DevNotePage
             id={seeingDevNotes.note}
             onClose={() => setSeeingDevNotes(null)}
-            onGoToChat={goToSpot}
+            onGoToChat={goToAd}
             onBack={
               seeingDevNotes.fromList
                 ? () => setSeeingDevNotes({ note: null, fromList: false })
@@ -902,12 +905,12 @@ function Workspace({
       )}
       <DownloadLock.Provider value={downloadLock}>
         <Chat
-          key={`${openId ?? "new"}${spotHere ? `:${spotHere.request}` : ""}${typedIn ? `:typed-${typedIn.request}` : ""}`}
+          key={`${openId ?? "new"}${adHere ? `:${adHere.request}` : ""}${typedIn ? `:typed-${typedIn.request}` : ""}`}
           startWith={typedIn?.words}
           onTyped={(words) => {
             newChatWords.current = openId === null ? words : "";
           }}
-          spot={spotHere?.spot ?? null}
+          openAt={adHere?.onScreen ?? null}
           sessionId={openId}
           someoneElses={Boolean(open?.owner_email)}
           staff={account.is_staff}
@@ -923,6 +926,13 @@ function Workspace({
           onStaffStatusesChanged={statusesChanged}
           onToSend={() => setSeeingToSend(true)}
           onOpenChat={go}
+          onNewChat={(id) => {
+            go(id);
+            // The server made it, so the list hasn't got it yet.
+            listSessions()
+              .then(setSessions)
+              .catch(() => {});
+          }}
           onActivity={(person) => setSeeingActivity({ person })}
           back={
             cameFrom

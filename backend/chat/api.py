@@ -31,6 +31,7 @@ from agents import (
     card_picks,
     dropped_ads,
     one_agent_scenes,
+    own_chats,
     page_panel,
     pause,
     plan_card,
@@ -374,6 +375,7 @@ class MessageSerializer(serializers.ModelSerializer[Message]):
     question = serializers.SerializerMethodField()
     watch = serializers.SerializerMethodField()
     plan_card = serializers.SerializerMethodField()
+    other_product = serializers.SerializerMethodField()
 
     class Meta:
         model = Message
@@ -394,6 +396,7 @@ class MessageSerializer(serializers.ModelSerializer[Message]):
             "wants_pasted_page",
             "wants_more_photos",
             "wants_more_ads",
+            "other_product",
             "plan_card",
             "answers_plan_card",
         ]
@@ -422,13 +425,39 @@ class MessageSerializer(serializers.ModelSerializer[Message]):
             data["plan_card_answer"] = plan_card.answer_shown(instance.answers_plan_card)
         if instance.change:
             data["change"] = instance.change
+        # Only staff are told that staff, or a script, wrote in a shop's chat.
+        sender = messages.staff_sender(instance)
+        if sender and sender.pk != instance.session.owner_id and self._staff():
+            data["written_by"] = sender.email or sender.username
         return data
+
+    def _staff(self) -> bool:
+        viewer = self.context.get("viewer") or getattr(self.context.get("request"), "user", None)
+        return bool(getattr(viewer, "is_staff", False))
 
     def get_plan_card(self, message: Message) -> dict[str, object] | None:
         """The plan card the producer's message shows, as it stands now, or null."""
         if message.plan_card is None:
             return None
         return plan_card.shown(message.plan_card)
+
+    def get_other_product(self, message: Message) -> dict[str, object] | None:
+        """The other product the message is about: its photo, its name, and its chat's id once
+        that is open. `full_chat` when it is this full chat's own product."""
+        other = message.other_product
+        if other is None:
+            return None
+        opened = other.opened_chat
+        if opened and not Session.objects.filter(pk=opened, deleted_at=None).exists():
+            opened = None
+        return {
+            "id": other.pk,
+            "name": other.name,
+            "photo": other.photo,
+            "link": other.link,
+            "full_chat": other.full_chat,
+            "opened": str(opened) if opened else None,
+        }
 
     def get_watch(self, message: Message) -> dict[str, object] | None:
         """The scene and exact clip the notice asks the owner to watch, if it has one."""
@@ -702,7 +731,7 @@ def session(request: Request, session_id: str) -> Response:
     found = _session_for_view(request, session_id)
     history = (
         found.messages.exclude(_ASK_TO_WATCH)
-        .select_related("owner_question__scene", "watch_clip__scene")
+        .select_related("owner_question__scene", "watch_clip__scene", "sent_by")
         .prefetch_related("attachments__clip__job", "passages", "marked_video__fixes")
     )
     return Response(
@@ -1213,6 +1242,8 @@ def session_messages(request: Request, session_id: str) -> Response:
             "tries_of__scene",
             "plan_card",
             "answers_plan_card",
+            "other_product",
+            "sent_by",
         )
         .prefetch_related("attachments__clip__job", "passages", "marked_video__fixes")
     )
@@ -1385,6 +1416,7 @@ def change_plan_card(request: Request, session_id: str, card_id: int) -> Respons
                 choices=changing.validated_data["choices"],
                 answered=changing.validated_data["answered"],
                 own_ticks=changing.validated_data["own_ticks"],
+                sent_by=signed_in(request),
             )
         except plan_card.Replaced:
             post_notice(
@@ -1500,6 +1532,20 @@ def send_message_now(request: Request, session_id: str, seq: int) -> Response:
     return Response(MessageSerializer(message, context={"request": request}).data)
 
 
+@api_view(["POST"])
+@staff_take_over
+def open_other_product(request: Request, session_id: str, other_id: int) -> Response:
+    """Open the chat of another product this one showed, or of a full chat's own product, and
+    say which chat it is. Pressed again it gives the same chat."""
+    found = _session_for_view(request, session_id)
+    get_object_or_404(found.other_products, pk=other_id)
+    try:
+        opened = own_chats.open_chat(found, other_id, pressed_by=signed_in(request))
+    except own_chats.NotOpened as refused:
+        return Response(refused.body, status=status.HTTP_409_CONFLICT)
+    return Response({"session": str(opened)}, status=status.HTTP_201_CREATED)
+
+
 def _scene_plan_revisions(session: Session) -> dict[int, int]:
     """The latest saved replan checkpoint for each ad, even if still wrapping up."""
     rows = (
@@ -1543,7 +1589,11 @@ def _send(session: Session, sending: SendSerializer, actor: User) -> Response:
         if (too_many := _too_many_chats_refusal(session, actor)) is not None:
             return too_many
         pasted = sending.validated_data["pasted_page"]
-        if pasted and (refused_paste := _refuse_paste(session, photos)) is not None:
+        if (
+            pasted
+            and (refused_paste := _refuse_paste(session, photos, sending.validated_data["text"]))
+            is not None
+        ):
             return Response({"detail": refused_paste}, status=status.HTTP_400_BAD_REQUEST)
         kept = []
         ad = sending.validated_data.get("ad") if not pasted else None
@@ -1611,11 +1661,14 @@ def _send(session: Session, sending: SendSerializer, actor: User) -> Response:
             replying_to=passages,
             ad=ad,
             pasted_page=pasted,
+            sent_by=actor,
         )
         if checked is not None:
             checked.save(message)
         if sending.validated_data["send_now"] and not pasted:
             send_now.send_now(session, message)
+        elif not pasted:
+            send_now.read_at_once(session, message)
         # Whatever they sent, their message ends the pause: the producer reads it first.
         pause.clear(session, message)
         producer_summary.tell_owner_if_summarizing(session)
@@ -2020,16 +2073,17 @@ def use_version(request: Request, session_id: str, scene: int) -> Response:
     )
 
 
-def _refuse_paste(session: Session, photos: list[UploadedFile[bytes]]) -> str | None:
+def _refuse_paste(session: Session, photos: list[UploadedFile[bytes]], text: str) -> str | None:
     """Why the page panel's message in `session` is refused, or None to keep it: the chat
     must be waiting for the page to be pasted, with no pasted page still being checked, and
-    the page must come with a photo. A page with no photo can't be made into an ad until the
+    the page must come with a photo, unless the paste is only a link, whose page has its own. A
+    page with no photo can't be made into an ad until the
     whole product can be drawn from text."""
     if not messages.page_panel_wanted(session):
         return PAGE_PANEL_NOT_WANTED
     if page_panel.unlooked_at(session).exists():
         return PASTE_BEING_CHECKED
-    if not photos:
+    if not photos and not page_panel.is_only_a_link(text):
         return ATTACH_A_PHOTO
     return None
 
@@ -2225,6 +2279,7 @@ def _answer(
                 answering.validated_data["idea"],
                 ideas=answering.validated_data.get("ideas"),
                 answers=answering.validated_data["answers"],
+                sent_by=actor,
             )
         except ad_limit.LimitReached as reached:
             return Response(reached.response_body(), status=status.HTTP_409_CONFLICT)

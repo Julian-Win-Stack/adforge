@@ -43,6 +43,7 @@ def what_the_user_said(given: list[dict[str, object]]) -> list[object]:
     return [each["text"] for each in given if each["kind"] == "said" and each["by"] == "user"]
 
 
+@pytest.mark.usefixtures("messages_wait")
 def test_an_interrupt_is_taken_and_read_by_the_producer_already_working(
     api: APIClient,
     fake_model: FakeModel,
@@ -78,6 +79,7 @@ def test_an_interrupt_is_taken_and_read_by_the_producer_already_working(
     assert chat(api, session_id)[-1] == ("agent", "Got it: a 10 second ad.")
 
 
+@pytest.mark.usefixtures("messages_wait")
 def test_an_interrupt_stops_waiting_when_the_producer_starts_its_next_turn(
     api: APIClient, fake_model: FakeModel, session_id: str, say: Callable[..., None]
 ) -> None:
@@ -181,6 +183,7 @@ def test_once_the_producer_has_replied_the_next_message_starts_it_again(
     assert chat(api, session_id)[-1] == ("agent", "A mug: send me its page.")
 
 
+@pytest.mark.usefixtures("messages_wait")
 def test_an_interrupt_sent_while_the_producer_writes_its_reply_is_answered_before_it_stops(
     api: APIClient, fake_model: FakeModel, session_id: str, say: Callable[..., None]
 ) -> None:

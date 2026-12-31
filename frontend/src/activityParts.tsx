@@ -60,8 +60,46 @@ export function fullTime(at: string): string {
 
 /** A date and time with seconds, for tables and lists: "Dec 15, 9:50:00 PM". */
 export function dateTime(at: string): string {
-  const date = new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" });
-  return `${date}, ${timeOfDay(at)}`;
+  return `${shortDay(at)}, ${timeOfDay(at)}`;
+}
+
+/** A day without its weekday: "Dec 15". */
+export function shortDay(at: string): string {
+  return new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+/** The heading that starts a day on the timeline: "Tue Dec 15". */
+export function dayHeading(at: string): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  }).formatToParts(new Date(at));
+  const part = (type: string) => parts.find((one) => one.type === type)?.value ?? "";
+  return `${part("weekday")} ${part("month")} ${part("day")}`;
+}
+
+export function sameDay(a: string, b: string): boolean {
+  return new Date(a).toDateString() === new Date(b).toDateString();
+}
+
+/** The day, and the time to the second: "Tue Dec 29, 11:57:21 AM". */
+export function exactTime(at: string): string {
+  return `${dayHeading(at)}, ${timeOfDay(at)}`;
+}
+
+/** The day as `exactTime` says it, "Today" for today. */
+export function dayOrToday(at: string): string {
+  return sameDay(at, new Date().toISOString()) ? "Today" : dayHeading(at);
+}
+
+/** `exactTime` with the zone it is told in: "Tue Dec 29, 11:57:21 AM PST". */
+export function exactTimeInZone(at: string): string {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZoneName: "short" }).formatToParts(
+    new Date(at),
+  );
+  const zone = parts.find((one) => one.type === "timeZoneName")?.value ?? "";
+  return `${exactTime(at)} ${zone}`.trimEnd();
 }
 
 /** A video's second as a player shows it: "0:12". */
@@ -76,7 +114,7 @@ export function dayAndMinute(at: string, after: string | null = null): string {
   const when = new Date(at);
   const time = plain(when.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }));
   if (after !== null && new Date(after).toDateString() === when.toDateString()) return time;
-  return `${when.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${time}`;
+  return `${shortDay(at)}, ${time}`;
 }
 
 /** When someone was last seen, as a row says it: "3 h ago". */

@@ -4,7 +4,7 @@ details and keeps the sentence it always had."""
 
 import re
 from collections.abc import Set
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -28,9 +28,27 @@ PACIFIC = ZoneInfo("America/Los_Angeles")
 
 def pacific(when: datetime) -> str:
     """`when` in Pacific time, like "Dec 18, 12:19 AM PT"."""
-    local = when.astimezone(PACIFIC)
-    hour = local.strftime("%I").lstrip("0")
-    return f"{local:%b} {local.day}, {hour}:{local:%M %p} PT"
+    return f"{moment(when)} PT"
+
+
+def moment(when: datetime) -> str:
+    """`when` in Pacific time, on a page that says so itself: "Dec 18, 12:19 AM"."""
+    return f"{short_day(day_of(when))}, {time_of_day(when)}"
+
+
+def day_of(when: datetime) -> date:
+    """The Pacific day `when` is on."""
+    return when.astimezone(PACIFIC).date()
+
+
+def short_day(day: date) -> str:
+    """ "Dec 18"."""
+    return f"{day:%b} {day.day}"
+
+
+def time_of_day(when: datetime) -> str:
+    """ "3:48 PM", in Pacific time."""
+    return f"{when.astimezone(PACIFIC):%I:%M %p}".lstrip("0")
 
 
 def row_words(row: Row) -> str:
@@ -214,6 +232,40 @@ _CALLS = (
     ("POST", re.compile(r"^/api/auth/pay-link/"), "opening the card page"),
     ("POST", re.compile(r"^/api/auth/"), "signing in"),
 )
+
+
+# What the app refused to do, from how `_CALLS` says it.
+_TO = {
+    "sending": "send",
+    "starting": "start",
+    "loading": "load",
+    "picking": "pick",
+    "stopping": "stop",
+    "making": "make",
+    "deleting": "delete",
+    "signing": "sign",
+    "asking": "ask",
+    "setting": "set",
+    "agreeing": "agree",
+    "opening": "open",
+}
+_WHY = {401: "not signed in", 403: "not allowed", 404: "not found", 429: "too many at once"}
+
+
+def failed_calls(said: dict[str, Any], many: int, over: timedelta) -> str:
+    """The same call that failed `many` times: "the app refused to load the chat 29 times in 42 s
+    (not signed in)"."""
+    doing = _call_words(str(said.get("method", "")), str(said.get("path", "")))
+    first, _, rest = doing.partition(" ")
+    what = f"{_TO[first]} {rest}" if first in _TO else f"answer {doing}"
+    status = said.get("status")
+    how_often = f" {times(many)}" if many > 1 else ""
+    if many > 1 and over >= timedelta(seconds=1):
+        how_often += f" in {duration(over)}"
+    if not status:
+        return f"the app couldn't be reached to {what}{how_often}"
+    verb = "failed" if status >= 500 else "refused"
+    return f"the app {verb} to {what}{how_often} ({_WHY.get(status, f'error {status}')})"
 
 
 def _call_words(method: str, path: str) -> str:
@@ -467,8 +519,16 @@ def _device(said: dict[str, Any]) -> str:
     return f" on {_a(said['device'])} in {said.get('browser')}" if said.get("device") else ""
 
 
+def whose(name: str) -> str:
+    return f"{name}'" if name.lower().endswith("s") else f"{name}'s"
+
+
 def capital(words: str) -> str:
     return words[:1].upper() + words[1:]
+
+
+def small(words: str) -> str:
+    return words[:1].lower() + words[1:]
 
 
 def times(many: int) -> str:
@@ -526,6 +586,38 @@ def shared_words(row: Row, *, to_the_end: bool = False, unsent: Set[int] = froze
             return pressed[0].lower() + pressed[1:]
         case _:
             return row.kind.replace("_", " ")
+
+
+def best_play(plays: list[Row]) -> Row:
+    """The play that got the furthest through its video."""
+
+    def reached(play: Row) -> tuple[bool, float, float]:
+        furthest = float(play.details.get("furthest") or 0.0)
+        length = play.details.get("length")
+        return reached_the_end(play.details), furthest / length if length else 0.0, furthest
+
+    return max(plays, key=reached)
+
+
+def why_not_played(rows: list[Row]) -> Row | None:
+    """The last thing that went wrong with a shared video nobody played, from its rows, newest
+    first."""
+    wrong = (Row.Kind.SHARED_FAILED, Row.Kind.SHARED_PRESSED)
+    return next((one for one in rows if one.kind in wrong), None)
+
+
+def play_briefly(said: dict[str, Any]) -> str:
+    """A play in the app, and only how far it got."""
+    video = file_name(said)
+    if not moved(said):
+        return f"Pressed play on {video}, but it never started"
+    far = "the end" if reached_the_end(said) else played_to(said)
+    return f"Played {video} to {far}{', started by itself' if said.get('auto') else ''}"
+
+
+def tried_to_save(kind: str, said: dict[str, Any]) -> bool:
+    """Whether it is a right-click or long press on a video whose save menu the app keeps off."""
+    return kind == Row.Kind.MENU_OPENED and bool(said.get("blocked")) and said.get("on") == "video"
 
 
 def moved(said: dict[str, Any]) -> bool:

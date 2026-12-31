@@ -4,10 +4,8 @@ over his rules; for a later one it is background."""
 
 from dataclasses import dataclass
 
-from django.db.models import Max
-
-from . import silence
 from .models import Draft, OutreachMessage, ShopNote
+from .shop_records import ShopRecords
 
 
 @dataclass(frozen=True)
@@ -18,15 +16,19 @@ class Notes:
     for_this_email: list[ShopNote]
 
 
-def of_draft(draft: Draft) -> Notes:
+def of_draft(draft: Draft, records: ShopRecords | None = None) -> Notes:
     """The notes of every thread with the draft's shop. One is for this email when Julian wrote
     none since, in the draft's thread or in the one the note was typed on. What an email he asked
     for is to do, and all he typed after it, stays for it whatever he writes meanwhile."""
-    shops = silence.same_shop(draft.thread)
-    his = OutreachMessage.objects.filter(thread__in=shops, sender=OutreachMessage.Sender.JULIAN)
-    wrote = dict(his.values_list("thread").annotate(Max("at")))
+    records = records or ShopRecords([draft.thread])
+    # When he last wrote in each thread: the emails come oldest first.
+    wrote = {
+        email.thread_id: email.at
+        for email in records.emails(draft.thread)
+        if email.sender == OutreachMessage.Sender.JULIAN
+    }
     notes = Notes([], [])
-    for note in ShopNote.objects.filter(thread__in=shops):
+    for note in records.notes(draft.thread):
         emails = [wrote.get(draft.thread_id), wrote.get(note.thread_id)]
         spent = any(at is not None and note.at <= at for at in emails)
         if draft.kind == Draft.Kind.ASKED_FOR and note.at >= draft.made_at:

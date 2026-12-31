@@ -15,13 +15,23 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.auth import signed_in
+from accounts.auth import MACHINE_USERNAME, signed_in
 from activity import timeline
 from adforge import file_store
 from chat.models import Session
 from jobs.models import ProducedItem
 
-from . import chats, connections, drafts, notes, silence, sorting, tasks
+from . import (
+    chats,
+    connections,
+    drafts,
+    link_owners,
+    notes,
+    silence,
+    sorting,
+    tasks,
+    wrong_links,
+)
 from .models import (
     AutomaticAd,
     Draft,
@@ -32,8 +42,10 @@ from .models import (
     ShopChat,
     ShopLink,
     WritingRules,
+    WrongLink,
 )
 from .newest_words import newest_words
+from .shop_records import ShopRecords
 
 # How many shops the picker lists at once; typing narrows them.
 _SHOPS_LISTED = 40
@@ -83,7 +95,7 @@ def _chat(session: Session, videos: Iterable[tuple[int, str, Any]]) -> dict[str,
 def _draft_rows() -> list[dict[str, Any]]:
     waiting = list(
         Draft.objects.filter(state=Draft.State.WAITING)
-        .select_related("thread__mailbox")
+        .select_related("thread__mailbox", "last_message")
         .prefetch_related("sessions")
         .order_by("-made_at", "-pk")
     )
@@ -101,8 +113,10 @@ def _draft_rows() -> list[dict[str, Any]]:
     changing = drafts.being_changed(waiting)
     changed = dict(WritingRules.objects.values_list("kind", "changed_at"))
     hours = OutreachSettings.current().late_after_hours
+    wrong = link_owners.problems([(draft.thread, draft.text) for draft in waiting])
+    records = ShopRecords(draft.thread for draft in waiting)
     rows = []
-    for draft in waiting:
+    for draft, wrong_link in zip(waiting, wrong, strict=True):
         found = []
         for session in sorted(draft.sessions.all(), key=lambda one: one.created_at, reverse=True):
             items = [made.get((session.pk, video["file"])) for video in draft.videos]
@@ -112,9 +126,10 @@ def _draft_rows() -> list[dict[str, Any]]:
                     [(one.job.number, one.file, one.created_at) for one in items if one],
                 )
             )
-        if draft.kind in Draft.WORDLESS and (begun := _begun(draft)):
+        # The row leads to the ad already started for the shop, and not to a second one.
+        if draft.kind in Draft.WORDLESS and (begun := silence.ad_begun(draft, records)):
             found.append(_chat(begun, []))
-        since = None if draft.kind in Draft.WORDLESS else silence.waits_since(draft)
+        since = None if draft.kind in Draft.WORDLESS else silence.waits_since(draft, records)
         rows.append(
             {
                 **_shop(draft.thread),
@@ -125,16 +140,18 @@ def _draft_rows() -> list[dict[str, Any]]:
                 "text": draft.text,
                 "writing": draft.write_due_since is not None,
                 "edited": draft.edited_at is not None,
+                "basis": drafts.basis_of(draft),
+                "may_edit": drafts.may_edit(draft, records.newest_email(draft.thread)),
                 "waited": silence.waited_words(since) if since else None,
                 "old_words": _old_words(draft, changed.get(draft.kind), since, hours),
-                "notes": _notes(draft),
-                "problem": draft.problem,
+                "notes": _notes(draft, records),
+                "problem": draft.problem or wrong_link,
                 "being_changed": drafts.BEING_CHANGED if draft.pk in changing else "",
                 "sending": draft.send_began_at is not None and not draft.send_problem,
                 "send_problem": draft.send_problem,
                 "may_have_gone": draft.send_began_at is not None and bool(draft.send_problem),
                 "chats": found,
-                "known": _known(draft),
+                "known": _known(draft, records),
                 "page": _page(pages.get(draft.thread_id)),
             }
         )
@@ -156,11 +173,11 @@ def _old_words(
     return said
 
 
-def _notes(draft: Draft) -> list[dict[str, Any]]:
+def _notes(draft: Draft, records: ShopRecords) -> list[dict[str, Any]]:
     """What Julian told AdForge about the shop, oldest first. `older`: for an earlier email."""
     if draft.kind in Draft.WORDLESS:
         return []
-    found = notes.of_draft(draft)
+    found = notes.of_draft(draft, records)
     older = {one.pk for one in found.older}
     return [
         {"id": one.pk, "text": one.text, "at": one.at, "older": one.pk in older}
@@ -168,23 +185,16 @@ def _notes(draft: Draft) -> list[dict[str, Any]]:
     ]
 
 
-def _known(draft: Draft) -> dict[str, str] | None:
+def _known(draft: Draft, records: ShopRecords) -> dict[str, str] | None:
     """What AdForge knows of a silent shop, and the end of it that stands out."""
     if draft.kind == Draft.Kind.VIDEO_OWED:
-        words, end = silence.owed_words(draft.thread)
+        words, end = silence.owed_words(draft.thread, records)
         return {"words": words, "end": end}
-    if draft.kind == Draft.Kind.FOLLOW_UP and (video := silence.unanswered_video(draft.thread)):
-        return {"words": silence.watched_words(video), "end": "No reply, no tap."}
+    if draft.kind == Draft.Kind.FOLLOW_UP and (
+        video := silence.unanswered_video(draft.thread, silence.quiet_for(draft), records=records)
+    ):
+        return {"words": silence.watched_words(video, records), "end": "No reply, no tap."}
     return None
-
-
-def _begun(draft: Draft) -> Session | None:
-    """The chat this shop's ad was started in after its yes, or after its product was not found,
-    so the row leads there and not to a second ad."""
-    shops = silence.same_shop(draft.thread)
-    no_page = draft.kind == Draft.Kind.NO_PAGE
-    since = draft.made_at if no_page else silence.first_yes_at(shops)
-    return chats.picked_for(shops, since) if since else None
 
 
 def _page(found: tuple[str, str] | None) -> dict[str, Any] | None:
@@ -247,44 +257,88 @@ def _place(row: dict[str, Any]) -> int:
 
 
 def _is_ready_video(row: dict[str, Any]) -> bool:
-    """Also while it is sent, and when a Send failed: the row stays where he pressed."""
+    """Also while it is sent, and when a Send failed: the row stays where he pressed. One that
+    is only written again keeps its place too, as it is ready again within seconds."""
     is_video = row["kind"] == Draft.Kind.VIDEO_READY
-    return is_video and not (row["writing"] or row["problem"] or row["being_changed"])
+    return is_video and bool(row["text"]) and not (row["problem"] or row["being_changed"])
 
 
 class ToSend(_StaffView):
     """GET /api/outreach/to-send/: every row. The video emails Julian can send now come first,
     together (his ask, Dec 22 2026), then the questions for him, then the rest. The ads that
-    AdForge is making by itself, which need nothing from him, come last."""
+    AdForge is making by itself, which need nothing from him, come last. `wrong_links` are the
+    lines above them all: one shop's link in his email to another."""
 
     def get(self, request: Request) -> Response:
         rows = [*_pick_rows(), *_automatic_ad_rows(), *_draft_rows()]
-        return Response({"rows": sorted(rows, key=_place)})
+        lines = [_wrong_link(one) for one in wrong_links.shown()]
+        return Response({"rows": sorted(rows, key=_place), "wrong_links": lines})
+
+
+def _wrong_link(wrong: WrongLink) -> dict[str, Any]:
+    thread = wrong.message.thread
+    return {
+        "id": wrong.pk,
+        "words": wrong_links.words(wrong),
+        "shop": str(thread),
+        "open_url": thread.open_url,
+        "at": wrong.message.at,
+        "can_lock": wrong.shop_link is not None,
+        "locked": wrong.shop_link is not None and wrong.shop_link.locked_at is not None,
+    }
+
+
+class WrongLinkButton(_StaffView):
+    """POST /api/outreach/wrong-links/<id>/<lock|unlock|write|dismiss>/: what Julian decides
+    about one shop's link in his email to another."""
+
+    def post(self, request: Request, wrong_id: int, button: str) -> Response:
+        wrong = get_object_or_404(WrongLink.objects.select_related("message"), pk=wrong_id)
+        if button == "lock":
+            wrong_links.lock(wrong)
+        elif button == "unlock":
+            wrong_links.unlock(wrong)
+        elif button == "dismiss":
+            wrong_links.dismiss(wrong)
+        elif button == "write":
+            wrong_links.write_the_right_one(wrong, signed_in(request))
+            tasks.keep_drafts.delay()
+        else:
+            raise Http404
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class Summary(_StaffView):
-    """GET /api/outreach/summary/: how many rows of To send wait for Julian, and the
-    mailboxes that are not read. Staff's page asks every minute, so it calls nothing outside. A
-    deploy doesn't wait for it: only a click, scroll, tap or key counts as someone using the
-    app (activity/touches.py)."""
+    """GET /api/outreach/summary/: how many rows of To send wait for Julian, with the lines about
+    a wrong link, and the mailboxes that are not read. Staff's page asks every minute, so it calls
+    nothing outside. A deploy doesn't wait for it: only a click, scroll, tap or key counts as
+    someone using the app (activity/touches.py)."""
 
     def get(self, request: Request) -> Response:
         waiting = Draft.objects.filter(state=Draft.State.WAITING).count()
         asked = len(drafts.to_ask(chats.Shops()))
         needs_him = _automatic_ads().exclude(needs="").count()
         return Response(
-            {"to_send": waiting + asked + needs_him, "not_read": connections.not_read()}
+            {
+                "to_send": waiting + asked + needs_him + wrong_links.undecided(),
+                "not_read": connections.not_read(),
+            }
         )
 
 
 class DraftText(_StaffView):
-    """PUT /api/outreach/drafts/<id>/ {"text", "shown", "problem"}: the email in Julian's own
-    words, and the text and the line under it he started from."""
+    """PUT /api/outreach/drafts/<id>/ {"text", "shown", "problem", "basis"}: the email in Julian's
+    own words, and the text, the line under it and the row's `basis` he started from. Answers with
+    the new `basis`. A page from before there was a `basis` gives none, and a script's, with the
+    machine key, is not looked at: with it only Julian's words go over ones put in meanwhile."""
 
     def put(self, request: Request, draft_id: int) -> Response:
         text, shown, problem = (_text(request, name) for name in ("text", "shown", "problem"))
-        drafts.edit(draft_id, text, shown=shown, problem=problem)
-        return Response(status=status.HTTP_204_NO_CONTENT)
+        basis = None
+        if "basis" in request.data and signed_in(request).username != MACHINE_USERNAME:
+            basis = _text(request, "basis")
+        now = drafts.edit(draft_id, text, shown=shown, problem=problem, basis=basis)
+        return Response({"basis": now})
 
 
 def _text(request: Request, name: str = "text") -> str:

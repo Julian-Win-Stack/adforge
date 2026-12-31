@@ -569,6 +569,13 @@ class MoreAds(APIView):
 def _person_row(row: ad_limit.Person) -> dict[str, object]:
     # "card" only for an account that ever had one, so People is as before without them.
     card = {} if row.card is None else {"card": row.card}
+    price = row.price
+    # The prices only while the offer is on.
+    prices = (
+        {}
+        if price is None
+        else {"price": price.pays, "own_price": price.own, "normal_price": price.normal}
+    )
     return {
         "id": row.user.pk,
         "email": row.user.email or row.user.username,
@@ -583,6 +590,7 @@ def _person_row(row: ad_limit.Person) -> dict[str, object]:
         "paused": row.paused,
         "asked_at": row.asked_at,
         **card,
+        **prices,
     }
 
 
@@ -612,6 +620,26 @@ class ChangeFreeAds(APIView):
         try:
             ad_limit.change_free_ads(user, given.validated_data["by"])
         except ad_limit.CantLower as refused:
+            return Response({"detail": refused.detail}, status=status.HTTP_409_CONFLICT)
+        return Response(_person_row(ad_limit.person(user)))
+
+
+class SetPrice(APIView):
+    """Staff give an account a price of its own, {"price": 10}, or the Offer page's again,
+    {"price": null}. Answers its row, or 409 once the shop has paid."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def post(self, request: Request, pk: int) -> Response:
+        _offer_is_on()
+        user = get_object_or_404(User, pk=pk, is_staff=False)
+        if not isinstance(request.data, dict) or "price" not in request.data:
+            return _refused("price", ["Send a price."])
+        try:
+            founding_offer.set_price(user, request.data["price"], signed_in(request))
+        except founding_offer.Refused as refused:
+            return _refused(refused.field, [refused.sentence])
+        except founding_offer.AlreadyPaid as refused:
             return Response({"detail": refused.detail}, status=status.HTTP_409_CONFLICT)
         return Response(_person_row(ad_limit.person(user)))
 
@@ -664,13 +692,20 @@ class FounderVideoView(APIView):
 
 
 class Terms(APIView):
-    """The Terms anyone can read, signed in or not: the newest version, filled."""
+    """The Terms anyone can read, signed in or not: the newest version, filled. A shop signed
+    in reads its own price in them."""
 
     permission_classes = [permissions.AllowAny]
-    authentication_classes: list[type] = []
+    authentication_classes = [SessionAuthentication]
 
     def get(self, request: Request) -> Response:
-        return Response(founding_offer.public_terms())
+        user = request.user
+        return Response(
+            founding_offer.public_terms(
+                user if isinstance(user, User) else None,
+                priced=request.query_params.get("price", ""),
+            )
+        )
 
 
 def _offer_is_on() -> None:
@@ -897,7 +932,9 @@ class PayLink(ThrottlePostsOnly, APIView):
                     "detail": None if box else pay_link.NOTHING,
                 }
             )
-        return Response({"open": True, "account": None, "box": pay_link.new_account_box()})
+        typed = PayLinkSerializer(data={"email": request.query_params.get("email", "")})
+        given = typed.validated_data["email"] if typed.is_valid() else ""
+        return Response({"open": True, "account": None, "box": pay_link.new_account_box(given)})
 
     def post(self, request: Request) -> Response:
         _offer_is_on()

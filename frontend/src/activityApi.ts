@@ -211,6 +211,64 @@ export type ShopList = {
   not_confirmed: { email: string; at: string }[];
 };
 
+export type DayCount =
+  "sent" | "opened" | "watched" | "end" | "pressed_download" | "answered" | "started_after";
+
+/** Where a shop is in the app: `words`, then `bold`, then `after`. */
+export type AppLine = { words: string; bold: string; after: string };
+
+/** A shop on one day of By day, whose videos of that day nobody opened. Its sentences are the
+ * server's. */
+export type SentRow = {
+  key: string;
+  name: string;
+  /** Why this is a chat and not a shop. */
+  reason: string | null;
+  /** Which of the days it was sent videos on this is, from 1. */
+  nth: number;
+  typed_by_hand: boolean;
+  /** "3:48 PM · Gmail · mr.phyonyanwin". */
+  sent: string;
+  /** Null when it has no account; on an opened row there is always one. */
+  app: AppLine | null;
+};
+
+export type OpenedRow = SentRow & {
+  did: {
+    words: string;
+    furthest: number | null;
+    length: number | null;
+    warn: boolean;
+    more: string[];
+  };
+  first_open: { at: string; after: string; more: string[] };
+  app: AppLine;
+  /** The email thread's page. */
+  thread: string | null;
+  links: { name: string; page: string }[];
+};
+
+export type SentDay = {
+  /** "2026-12-30". */
+  day: string;
+  /** "Wed Dec 30". */
+  name: string;
+  counts: Record<DayCount, number>;
+  /** That opens were not recorded yet, or nothing. */
+  note: string;
+  opened: OpenedRow[];
+  not_opened: SentRow[];
+};
+
+/** Every day a video was sent, newest first, and the videos no email was found for. */
+export type SentDays = {
+  days: SentDay[];
+  no_email: {
+    videos: number;
+    shops: { name: string; made: string; videos: number; opened: number }[];
+  };
+};
+
 export type ChatOfShop = { id: string; name: string; hidden: boolean };
 
 /** One thing that happened on a shared link: "played to 0:22 of 0:22, to the end". */
@@ -268,6 +326,127 @@ export type SentVideo = {
   mine: SharedLinkRow[];
 };
 
+/** The shops with an account, by when each last really came. Days and times are Pacific. */
+export type InTheApp = {
+  counts: { shops: number; finished: number; tapped: number; saved: number; today: number };
+  /** Whoever is on now first, then the newest first. */
+  shops: CameShop[];
+  /** Opened their own link and have no account, the newest open first. */
+  never_started: { key: string; name: string; email: string; opened: string }[];
+  /** Staff's own accounts, which count nowhere. */
+  own: { account: number; email: string; last_seen: string | null }[];
+};
+
+export type CameShop = {
+  key: string;
+  name: string;
+  /** Empty when it is the name. */
+  email: string;
+  finished_ads: number;
+  /** The furthest step it reached; `money` for one about its card or a payment. */
+  how_far: { words: string; money: boolean };
+  on_now_since: string | null;
+  /** The last day it came: "Today", "Wed Dec 23". */
+  day: string;
+  /** What it did that day, newest first, and how many lines were left out. */
+  lines: CameLine[];
+  more: number;
+  /** Its visits so far: "4 real visits on 2 days · before today: Dec 22". */
+  visits: string;
+  warnings: string[];
+};
+
+export type CameLine = {
+  at: string;
+  kind: "now" | "visit" | "video";
+  /** How long the visit was, or which kind of line it is. */
+  tag: string;
+  words: string;
+};
+
+/** What one shop did, told from the start: the videos it was sent, and each time it came. */
+export type ShopStory = {
+  videos: StoryVideo[];
+  /** Newest first. */
+  blocks: StoryBlock[];
+};
+
+export type StoryVideo = {
+  id: number;
+  name: string;
+  sent_at: string;
+  /** False when its link was made and no email of ours carried it. */
+  emailed: boolean;
+  /** Said when nobody is known to have opened it. */
+  not_opened: string | null;
+  /** Each browser that opened it, first come first. */
+  people: {
+    opened_at: string;
+    device: string;
+    /** From before one person was told apart from another. */
+    not_told_apart: boolean;
+    watched: string;
+    to_the_end: boolean;
+    warn: boolean;
+    did: string[];
+  }[];
+};
+
+/** One time the shop came to the app: a stretch with no 10 minutes away. */
+export type StoryBlock = {
+  start: string;
+  end: string;
+  length_seconds: number;
+  /** How long it was away before; null for the first time. */
+  away_seconds: number | null;
+  devices: string[];
+  sentence: string;
+  by_staff: boolean;
+  live: boolean;
+  /** The shop did something, or had the app on its screen for 30 seconds; else a quick look. */
+  real: boolean;
+  /** Other shops this browser is known to be too, with what shows it. */
+  also: { name: string; email: string; did: { what: string; at: string }[] }[];
+  rows: StoryRow[];
+};
+
+export type StoryRow = {
+  id: string;
+  at: string;
+  who: "shop" | "agent" | "app" | "staff";
+  what: string;
+  /** Words that were written, cut short; `whole` has them all when they were. */
+  said: string;
+  whole: string | null;
+  /** What follows the words: "with 1 photo". */
+  after: string;
+  chat: ChatOfShop | null;
+  warn: boolean;
+};
+
+/** A row of staff's Chats tab: a chat of a shop's account. */
+export type ShopChat = {
+  chat: ChatOfShop;
+  account: number;
+  email: string;
+  started_at: string;
+  /** When the shop last wrote in it. */
+  last_at: string | null;
+  /** How many messages the shop sent. */
+  sent: number;
+  /** Staff said this account is their own. */
+  own: boolean;
+};
+
+export type ShopChatMessage = {
+  id: number;
+  at: string;
+  what: string;
+  /** Null on one the shop took back: its words are gone. */
+  text: string | null;
+  by_staff: boolean;
+};
+
 /** Everything about one shop. */
 export type WholeShop = {
   key: string;
@@ -282,6 +461,8 @@ export type WholeShop = {
   made_chats: ChatOfShop[];
   own_chats: ChatOfShop[];
   emailed_at: string | null;
+  /** When AdForge sent its follow-up by itself. An older server, while a deploy goes on, has none. */
+  follow_up_at?: string | null;
   videos: SentVideo[];
   own_videos: {
     id: number;
@@ -296,6 +477,8 @@ export type WholeShop = {
   /** Why there is no person, in words. */
   no_person: string | null;
   cant_know: string[];
+  /** What the shop did, told first on its panel. An older server, while a deploy goes on, has none. */
+  story?: ShopStory;
   /** What was done on its own link's page, while it has no account. */
   link_page_rows?: ActivityRow[];
 };
@@ -362,6 +545,16 @@ export async function listShops(): Promise<ShopList> {
   return answer<ShopList>(await apiFetch("/api/activity/shops/"));
 }
 
+/** Every shop with an account, with the last day it came and what it did then. */
+export async function inTheApp(): Promise<InTheApp> {
+  return answer<InTheApp>(await apiFetch("/api/activity/in-the-app/"));
+}
+
+/** Every day videos were sent, with what each shop did with that day's. */
+export async function sentDays(): Promise<SentDays> {
+  return answer<SentDays>(await apiFetch("/api/activity/shops/days/"));
+}
+
 /** Everything about the shop with this key, or with this account ("account:12"). */
 export async function wholeShop(key: string): Promise<WholeShop> {
   const response = await apiFetch(`/api/activity/shops/one/?key=${encodeURIComponent(key)}`);
@@ -375,6 +568,27 @@ export async function markMine(id: number, mine: boolean): Promise<void> {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ mine }),
+  });
+  if (!response.ok) throw new ApiError(`The server answered ${response.status}.`);
+}
+
+/** Every chat of a shop's account, the shop's newest message first. */
+export async function shopChats(): Promise<ShopChat[]> {
+  return (await answer<{ chats: ShopChat[] }>(await apiFetch("/api/activity/chats/"))).chats;
+}
+
+/** All the shop wrote in one chat, oldest first. */
+export async function shopChatMessages(id: string): Promise<ShopChatMessage[]> {
+  const response = await apiFetch(`/api/activity/chats/${id}/`);
+  return (await answer<{ messages: ShopChatMessage[] }>(response)).messages;
+}
+
+/** Says an account is staff's own, or isn't. */
+export async function markOwnAccount(account: number, own: boolean): Promise<void> {
+  const response = await apiFetch(`/api/activity/accounts/${account}/own/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ own }),
   });
   if (!response.ok) throw new ApiError(`The server answered ${response.status}.`);
 }

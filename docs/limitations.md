@@ -11,7 +11,7 @@ Things AdForge doesn't do yet, on purpose. Don't build these without Julian's go
 - **Can't do:** Side-by-side versions. Offer Make a copy after completion.
 - **Can't do:** Follow a reference ad by link alone. Attach a video file within the watch limit of 3 minutes. For a video link, the Producer asks for the attachment. It picks the music mood without hearing the reference music. It follows the shot structure with straight cuts. Transitions, split screens and speed changes are unavailable. The video model receives none of the reference footage. The cut detector can miss a slow cross-fade or split a shot at a flash or very fast movement.
 
-- **Can't do:** Compare more than five product links at once. Ask which links to compare. Every ad in a chat uses the chat's product. A second item can be joined to it, from its product page or from the owner's photos of it, when the owner wants the two shown together. A comparison can advise on other products, and a different product on its own needs a new chat.
+- **Can't do:** Compare more than five product links at once. Ask which links to compare. Every ad in a chat uses the chat's product. A second item can be joined to it, from its product page or from the owner's photos of it, when the owner wants the two shown together. A comparison can advise on other products, and a different product gets an ad in a chat of its own, which the app opens by itself: for a link the owner sends it looks at the page first, and for a product they only name call find_product. Never ask the owner to open one.
 
 - **Can't do:** Change the product's size with the named part fix. If its size is wrong, redraw the shot at the right size. When no real photo shows the part, change the shot to keep it out of view.
 
@@ -28,6 +28,8 @@ Things AdForge doesn't do yet, on purpose. Don't build these without Julian's go
   do not count toward that number.
 
 - **A joined page or item** ([ADR 0059](adr/0059-two-products-shown-together-are-one-product-with-two-pieces.md)) is built and tested only for two clothing items worn together by one person. It can't be taken out of a chat again: the owner starts a new chat. Sizes, options and the shop's price come from the first page only. A shot that shows the pieces without a person wearing them is drawn from its one photo. Whether a product is tiny is measured on the first item only. An item drawn small can still fail its check after its redraw, as in a one-item ad: in two real runs (207 and 326 px, then 377 px on the longer side) no small item passed after it (2026-12-23).
+
+- **A clothes ad cut in the same answer that makes its music.** The app tells the Producer the music's beats at its next turn. When the Producer makes the music and sets the cuts in one answer, the beats come after those cuts. The answer to the cuts still says how far each one is from a beat when the beats are saved, so the Producer can cut again. It didn't happen in the 5 test ads. (Spec #2160, 2026-12-29.)
 
 - **Shop logo:** A logo found on the product page goes to the Producer as its own picture.
 
@@ -53,7 +55,7 @@ Things AdForge doesn't do yet, on purpose. Don't build these without Julian's go
 - **YouTube demos need the download fallback and must be picked from the product page.** The picker takes videos alongside the product photos or in the product page's customer sections. Direct downloads from the server fail on YouTube (Oct 19 and Nov 3, 2026). When `APIFY_TOKEN` is set, a picked YouTube video that our own fetch cannot download can go through Apify if it fits the watcher’s duration limit and the page’s download allowance (#1842). A video without a file stays as a link and thumbnail when available. Other embedded players (Vimeo, Wistia, Vidyard) and page HLS streams (`.m3u8`) use the existing download path (#300, #1800). A DASH stream (`.mpd`) in a `<video>` is still unsupported.
 - **Page videos over 20 minutes are skipped.** The developer notice identifies the video and gives its length. Page videos over 3 minutes and up to 20 minutes are watched whole at one still per second, so a quick action can fall between stills. Fetching a page video stops at 2 GB or 10 minutes as a safeguard against links that never end, such as live streams. (#1841.)
 - **A page the reader can't open needs the shop owner's paste.** When the page can't be fetched, or its text is a loading screen, cookie wall, bot check or error page, the shop owner pastes the page's text and attaches its photos in the page panel, or sends a working link. The app doesn't make such shops readable itself, and the shop owner can't send videos there. (Julian 2026-10-19.)
-- **An ad can't start with no product photo.** The page panel needs at least one photo until the build that draws the whole product from the page text for the shop owner to approve. (Julian 2026-10-19.)
+- **An ad can't start with no product photo.** The page panel needs at least one photo, unless only a link is pasted, until the build that draws the whole product from the page text for the shop owner to approve. (Julian 2026-10-19.)
 - **A polished photo is a close copy.** The shot's product and framing may change even though the request asks the picture model to preserve them. The Producer gets the number of the original to compare. The 250-real-pixel polish threshold comes from tests on one product. (#1854.)
 - **The models invent product parts or states the pictures do not show.** The Producer is told to plan the closest shot the available photos support, make the ad, and tell the owner at delivery which photo would make their requested shot possible. A request that still asks a model to show an unseen part can give the product the wrong appearance. (Spec #1776, 2026-12-16.)
 - **A thin, hand-held product can be filmed being used without being told how it is held.** The planner films an everyday use anyone can picture without asking, but its plan names only the use, not which hand holds what and what moves. For a thin thing held in both hands, the video model can then draw it wrongly, such as one strand turning into two. The planner now chooses the ordinary way to hold and move it without asking. (#662/#663; fixed, not tested in a real run yet.) (Planner general rules build, Julian 2026-10-19 19:34.)
@@ -87,3 +89,7 @@ Things AdForge doesn't do yet, on purpose. Don't build these without Julian's go
   part of a big photo, rather than from its centre, top, bottom or sides, can miss that match,
   so the same shot is kept twice. Not measured on a real shop; the 12-product test on main
   looks for a photo kept twice. (Spec #1688 part 1.5, 2026-12-14.)
+
+- **A video sent to a shop as an attached file gets no follow-up**, by itself or on To send:
+  attachments aren't kept, so the app sees no video in that email. A watch link, a Drive link or
+  an .mp4 link is seen. (Spec #2174 review, 2026-12-30.)

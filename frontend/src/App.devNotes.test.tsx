@@ -13,31 +13,34 @@ afterEach(() => {
   localStorage.clear();
 });
 
-function note(id: number, scene: number | null, text: string, updated: string): DevNote {
+const CUFF = "11111111-1111-4111-8111-111111111111";
+const MUG = "22222222-2222-4222-8222-222222222222";
+
+function note(chat: string, name: string, version: number | null, text: string): DevNote {
+  const video = version !== null;
   return {
-    id,
+    id: chat,
     machine: "prototype",
-    chat: { id: "cuff", name: "Copper cuff", owner_email: "owner@shop.test" },
-    ad: 2,
-    version: 3,
-    scene,
-    start: scene === null ? 0 : 4,
-    end: scene === null ? 12 : 9,
+    chat: { id: chat, name, owner_email: "owner@shop.test" },
+    ad: video ? 2 : null,
+    version,
     text,
-    created_at: updated,
-    updated_at: updated,
-    stamp: {
-      machine: "prototype",
-      branch: "try-real-photo",
-      commit: "0123456789abcdef",
-      at: "2026-12-19T22:04:00Z",
-    },
+    created_at: "2026-12-20T01:00:00Z",
+    updated_at: "2026-12-20T01:00:00Z",
+    stamp: video
+      ? {
+          machine: "prototype",
+          branch: "try-real-photo",
+          commit: "0123456789abcdef",
+          at: "2026-12-19T22:04:00Z",
+        }
+      : null,
     links: {
-      page: `https://app.adforge.test/dev-notes/${id}`,
+      page: `https://app.adforge.test/dev-notes/${chat}`,
       chat: "",
-      video: `https://app.adforge.test/media/ad.mp4#t=${scene === null ? 0 : 4}`,
+      video: video ? "https://app.adforge.test/media/ad.mp4#t=0" : "",
       clip: "",
-      picture: "https://app.adforge.test/media/start.jpg",
+      picture: video ? "https://app.adforge.test/media/start.jpg" : "",
     },
   };
 }
@@ -46,8 +49,8 @@ function note(id: number, scene: number | null, text: string, updated: string): 
 const SLOW = { timeout: 5000 };
 
 const NOTES = [
-  note(8, null, "Whole ad: testing real photos.\nMore words.", "2026-12-20T01:00:00Z"),
-  note(7, 2, "Scene 2: clasp drawn wrong.", "2026-12-19T23:00:00Z"),
+  note(CUFF, "Copper cuff", 3, "Clasp drawn wrong.\nMore words."),
+  note(MUG, "Mug", null, "No ad known."),
 ];
 
 function serve({ staff = true, deleteFails = 0 } = {}) {
@@ -64,37 +67,43 @@ function serve({ staff = true, deleteFails = 0 } = {}) {
       return Response.json({ email: "julian@adforge.test", is_staff: staff, ad_limit: null });
     }
     if (path === "/api/dev-notes/") return Response.json(NOTES);
-    const one = path.match(/^\/api\/dev-notes\/(\d+)\/$/);
-    if (one) return Response.json(NOTES.find((found) => found.id === Number(one[1])));
+    // An old link's number answers with its chat's note.
+    if (path === `/api/dev-notes/${CUFF}/` || path === "/api/dev-notes/7/") {
+      return Response.json(NOTES[0]);
+    }
+    if (path === `/api/dev-notes/${MUG}/`) return Response.json(NOTES[1]);
     if (path === "/api/sessions/") {
       return Response.json([
-        { id: "cuff", name: "Copper cuff", created_at: "2026-12-19T20:00:00Z", folder: null },
+        { id: CUFF, name: "Copper cuff", created_at: "2026-12-19T20:00:00Z", folder: null },
       ]);
     }
-    if (path === "/api/sessions/cuff/notes/") return Response.json({ text: "", status: null });
+    if (path === `/api/sessions/${CUFF}/notes/`) return Response.json({ text: "", status: null });
     return Response.json([]);
   });
   vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
   return asked;
 }
 
-test("a note's page shows where it is, its words, the stamp and the video from the scene", async () => {
-  serve();
-  window.history.replaceState(null, "", "/dev-notes/7");
-  render(<App />);
+test.each([CUFF, "7"])(
+  "a note's page at /dev-notes/%s shows its words and its video",
+  async (id) => {
+    serve();
+    window.history.replaceState(null, "", `/dev-notes/${id}`);
+    render(<App />);
 
-  const page = within(await screen.findByRole("dialog", { name: "Dev note" }, SLOW));
-  expect(await page.findByText("Scene 2: clasp drawn wrong.")).toBeTruthy();
-  expect(page.getByText(/Ad 2 · Version 3 · Scene 2 \(0:04 to 0:09\)/)).toBeTruthy();
-  expect(page.getByText(/^Made on prototype · try-real-photo · 0123456 · /)).toBeTruthy();
-  const video = page.getByLabelText("The ad's video");
-  expect(video.getAttribute("src")).toBe("https://app.adforge.test/media/ad.mp4#t=4");
-  expect(window.location.pathname).toBe("/");
-});
+    const page = within(await screen.findByRole("dialog", { name: "Dev note" }, SLOW));
+    expect(await page.findByText(/Clasp drawn wrong\./)).toBeTruthy();
+    expect(page.getByText(/Ad 2 · Version 3/)).toBeTruthy();
+    expect(page.getByText(/^Made on prototype · try-real-photo · 0123456 · /)).toBeTruthy();
+    const video = page.getByLabelText("The ad's video");
+    expect(video.getAttribute("src")).toBe("https://app.adforge.test/media/ad.mp4#t=0");
+    expect(window.location.pathname).toBe("/");
+  },
+);
 
 test("Go to chat opens the chat the note is in and closes the page", async () => {
   const asked = serve();
-  window.history.replaceState(null, "", "/dev-notes/7");
+  window.history.replaceState(null, "", `/dev-notes/${CUFF}`);
   render(<App />);
   const page = within(await screen.findByRole("dialog", { name: "Dev note" }, SLOW));
 
@@ -103,32 +112,27 @@ test("Go to chat opens the chat the note is in and closes the page", async () =>
   await act(async () => fireEvent.click(go));
 
   expect(screen.queryByRole("dialog", { name: "Dev note" })).toBeNull();
-  await waitFor(() => expect(asked).toContain("/api/sessions/cuff/dev-notes/"), SLOW);
+  await waitFor(() => expect(asked).toContain(`/api/sessions/${CUFF}/dev-note/`), SLOW);
 });
 
-test("the list shows every note newest first, filters by kind, and opens a note", async () => {
+test("the list shows one row per chat, with the ad when known, and opens a note", async () => {
   serve();
   window.history.replaceState(null, "", "/dev-notes");
   render(<App />);
 
   const list = within(await screen.findByRole("dialog", { name: "Dev notes" }, SLOW));
-  const rows = await list.findAllByRole("button", { name: /^Open the note on Copper cuff/ });
+  const rows = await list.findAllByRole("button", { name: /^Open the note on/ });
   expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual([
-    "Open the note on Copper cuff, Ad 2 · v3 · Whole ad",
-    "Open the note on Copper cuff, Ad 2 · v3 · Scene 2",
+    "Open the note on Copper cuff · Ad 2 · v3",
+    "Open the note on Mug",
   ]);
-  expect(list.getByText("Whole ad: testing real photos.")).toBeTruthy();
+  expect(list.getByText("Clasp drawn wrong.")).toBeTruthy();
   expect(list.queryByText("More words.")).toBeNull();
+  expect(list.queryByRole("group", { name: "Show" })).toBeNull();
 
-  fireEvent.click(list.getByRole("button", { name: "Scenes" }));
-  expect(list.getAllByRole("button", { name: /^Open the note/ })).toHaveLength(1);
-  fireEvent.click(list.getByRole("button", { name: "Whole ad" }));
-  expect(list.getAllByRole("button", { name: /^Open the note/ })).toHaveLength(1);
-  expect(list.getByText("Whole ad: testing real photos.")).toBeTruthy();
-
-  fireEvent.click(list.getByRole("button", { name: /^Open the note/ }));
+  fireEvent.click(rows[1]);
   const page = within(await screen.findByRole("dialog", { name: "Dev note" }, SLOW));
-  expect(await page.findByText(/Whole ad: testing real photos\./)).toBeTruthy();
+  expect(await page.findByText("No ad known.")).toBeTruthy();
   fireEvent.click(page.getByRole("button", { name: "← All dev notes" }));
   expect(await screen.findByRole("dialog", { name: "Dev notes" }, SLOW)).toBeTruthy();
 });
@@ -140,17 +144,13 @@ test("Delete asks once, then removes the note from the list", async () => {
   const list = within(await screen.findByRole("dialog", { name: "Dev notes" }, SLOW));
   await list.findAllByRole("button", { name: /^Open the note/ });
 
-  fireEvent.click(
-    list.getByRole("button", { name: "Delete the note on Copper cuff, Ad 2 · v3 · Scene 2" }),
-  );
+  fireEvent.click(list.getByRole("button", { name: "Delete the note on Copper cuff · Ad 2 · v3" }));
   const confirm = within(list.getByRole("group", { name: "Delete dev note" }));
   fireEvent.click(confirm.getByRole("button", { name: "Cancel" }));
   expect(list.queryByRole("group", { name: "Delete dev note" })).toBeNull();
   expect(asked.some((path) => path.startsWith("DELETE"))).toBe(false);
 
-  fireEvent.click(
-    list.getByRole("button", { name: "Delete the note on Copper cuff, Ad 2 · v3 · Scene 2" }),
-  );
+  fireEvent.click(list.getByRole("button", { name: "Delete the note on Copper cuff · Ad 2 · v3" }));
   fireEvent.click(
     within(list.getByRole("group", { name: "Delete dev note" })).getByRole("button", {
       name: "Delete",
@@ -160,8 +160,8 @@ test("Delete asks once, then removes the note from the list", async () => {
   await waitFor(() =>
     expect(list.getAllByRole("button", { name: /^Open the note/ })).toHaveLength(1),
   );
-  expect(asked).toContain("DELETE /api/dev-notes/7/");
-  expect(list.getByText("Whole ad: testing real photos.")).toBeTruthy();
+  expect(asked).toContain(`DELETE /api/dev-notes/${CUFF}/`);
+  expect(list.getByText("No ad known.")).toBeTruthy();
 });
 
 test("a delete that fails says so and keeps the note, and a retry deletes it", async () => {
@@ -170,9 +170,7 @@ test("a delete that fails says so and keeps the note, and a retry deletes it", a
   render(<App />);
   const list = within(await screen.findByRole("dialog", { name: "Dev notes" }, SLOW));
   await list.findAllByRole("button", { name: /^Open the note/ });
-  fireEvent.click(
-    list.getByRole("button", { name: "Delete the note on Copper cuff, Ad 2 · v3 · Scene 2" }),
-  );
+  fireEvent.click(list.getByRole("button", { name: "Delete the note on Copper cuff · Ad 2 · v3" }));
   const confirm = within(list.getByRole("group", { name: "Delete dev note" }));
 
   fireEvent.click(confirm.getByRole("button", { name: "Delete" }));

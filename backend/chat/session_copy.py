@@ -52,7 +52,16 @@ from jobs.models import (
     SceneStep,
 )
 
-from .models import Attachment, MarkedFix, MarkedVideo, Message, Passage, Session, folders_of
+from .models import (
+    Attachment,
+    MarkedFix,
+    MarkedVideo,
+    Message,
+    OtherProduct,
+    Passage,
+    Session,
+    folders_of,
+)
 
 Model = type[models.Model]
 
@@ -60,6 +69,7 @@ Model = type[models.Model]
 # these tables' rows. The guard test fails when a table is added that isn't here.
 MODELS: tuple[Model, ...] = (
     Session,
+    OtherProduct,
     Message,
     Attachment,
     Passage,
@@ -232,7 +242,7 @@ NO_IDS_IN_JSON: set[tuple[Model, str]] = {
     (MarkedFix, "close_ups"),
     *(
         (ProducedItem, name)
-        for name in ("words", "captions", "end_card", "music_beat_cuts", "music_ending")
+        for name in ("words", "captions", "end_card", "music_beat_cuts", "music_ending", "beats")
     ),
     (ProductPhoto, "copy_links"),
     (ProductVideo, "frames"),

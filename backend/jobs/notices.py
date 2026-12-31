@@ -320,7 +320,6 @@ PART_FIX_IMAGE_RESCALED = _developer("part_fix_image_rescaled", failure=False)
 PART_FIX_SIZE_UNMEASURED = _developer("part_fix_size_unmeasured")
 PART_FIX_SIZE_REDRAWN = _developer("part_fix_size_redrawn", failure=False)
 PART_FIX_SIZE_STILL_OFF = _developer("part_fix_size_still_off")
-PART_FIX_ZOOM_TO_AZURE = _developer("part_fix_zoom_to_azure", failure=False)
 PART_FIX_ZOOM_TO_WHOLE = _developer("part_fix_zoom_to_whole", failure=False)
 PART_FIX_ZOOM_STEP_REFUSED = _developer("part_fix_zoom_step_refused", failure=False)
 PART_FIX_ZOOM_NO_SQUARE = _developer("part_fix_zoom_no_square", failure=False)
@@ -404,7 +403,8 @@ EVAL_JUDGE_UNAVAILABLE = _developer("eval_judge_unavailable")
 # A page read again, fresh, because its first read couldn't be used, as a shop's bot check.
 PAGE_READ_AGAIN = _developer("page_read_again", product_wide=True)
 PICTURES_ON_AZURE = _developer("pictures_on_azure")
-AZURE_PICTURE_MODERATION_DEFAULT = _developer("azure_picture_moderation_default", failure=False)
+# Azure's picture models stayed down or out of credits, and a staff picture has nowhere else.
+AZURE_PICTURES_STOPPED = _developer("azure_pictures_stopped")
 TEXT_ON_OPENAI = _developer("text_on_openai")
 AZURE_OPENAI_DOWN = _developer("azure_openai_down")
 REASONING_DROPPED = _developer("reasoning_dropped")
@@ -500,7 +500,8 @@ CLIP_SHORTER_THAN_PLANNED = _developer("clip_shorter_than_planned")
 OWNER_FOOTAGE_FITTED = _developer("owner_footage_fitted", failure=False)
 # ffmpeg couldn't cut the stretch of the owner's video asked for.
 OWNER_FOOTAGE_CUT_FAILED = _developer("owner_footage_cut_failed")
-# No clear beat in a product-shots ad's music, so it is cut at the planned lengths (#773).
+# The beats of a clothes ad's music couldn't be looked for. Older ones: a product-shots ad's
+# music had no clear beat, so it was cut at the planned lengths (#773).
 BEATS_NOT_FOUND = _developer("beats_not_found")
 # An earlier track was too short for a music-only ad's full timeline.
 MUSIC_REPEATED_FOR_AD = _developer("music_repeated_for_ad")
@@ -598,6 +599,7 @@ def post_notice(
     wants_pasted_page: bool | None = None,
     wants_more_photos: bool = False,
     wants_more_ads: bool = False,
+    other_product: int | None = None,
     scene: int | None = None,
     shown_as: Message.Level | None = None,
     photo_source: str | None = None,
@@ -621,7 +623,8 @@ def post_notice(
     one asking the owner to watch a clip names `watch_clip`;
     one answering the page panel's message carries its `pasted_page_result`, and one keeping
     a pasted page with too few photos `wants_more_photos`, and one saying the free ad limit
-    stopped an ad `wants_more_ads`, which shows the stop box under it. A failure the owner is
+    stopped an ad `wants_more_ads`, which shows the stop box under it, and one about another
+    product names it, `other_product`, which shows its button. A failure the owner is
     only asked to look at is shown grey, `shown_as` info, while its warning keeps `level`, so
     the run scripts still count it red. Gives the message posted, or None for a notice only recorded
     or a job with no chat."""
@@ -676,6 +679,7 @@ def post_notice(
                 wants_pasted_page=wants_pasted_page,
                 wants_more_photos=wants_more_photos,
                 wants_more_ads=wants_more_ads,
+                other_product=other_product,
             )
     if kind.failure:
         monitoring.failed(
@@ -763,21 +767,21 @@ def post_refused_by_the_filter(job: Job, what: str, then: str) -> None:
         post_notice(job, REFUSED_BY_THE_FILTER, text, Message.Level.PROBLEM)
 
 
-def pictures_moved_to_azure() -> str:
-    """The notice for a session whose pictures move to our Azure copy of the picture model,
-    because OpenAI refused one for money (Julian 2026-10-29)."""
+def pictures_wait_for_azure() -> str:
+    """The notice for a user's session whose pictures no longer go on to OpenAI when Azure has
+    no room, because OpenAI refused one for money."""
     return (
         "OpenAI refused to draw a picture because our OpenAI account is out of money (its "
-        "spend limit or quota is reached), so this session's pictures are drawn on our Azure "
-        "copy of the same picture model from now on. Azure draws at most "
+        "spend limit or quota is reached), so this session's pictures wait for room on our "
+        "Azure picture models from now on. Each draws at most "
         f"{settings.AZURE_PICTURES_PER_MINUTE} a minute, so pictures may take longer."
     )
 
 
-def post_pictures_moved_to_azure(source: Job | Product) -> None:
-    """Record, with its warning line, that the session's pictures are drawn on
-    Azure from now on (see pictures_moved_to_azure). Told once."""
-    post_once(source, PICTURES_ON_AZURE, pictures_moved_to_azure())
+def post_pictures_wait_for_azure(source: Job | Product) -> None:
+    """Record, with its warning line, that the session's pictures wait for Azure
+    from now on (see pictures_wait_for_azure). Told once."""
+    post_once(source, PICTURES_ON_AZURE, pictures_wait_for_azure())
 
 
 def post_out_of_money(source: Job | Product, service: str) -> None:

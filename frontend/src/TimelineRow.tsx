@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { ActivityRow } from "./activityApi";
-import { duration, fullTime, timeOfDay } from "./activityParts";
+import { dayHeading, duration, fullTime, sameDay, timeOfDay } from "./activityParts";
 import { ChatLink } from "./ChatLink";
 import { CopyText } from "./CopyText";
 import { ChevronIcon, PlayIcon } from "./icons";
@@ -24,21 +24,6 @@ export function gapLine(gap: { seconds: number; on_page_seconds: number | null }
   if (onPage >= gap.seconds) return `${length} on the page`;
   if (onPage < gap.seconds / 10) return `${length} away`;
   return `${length}, ${duration(onPage)} of it on the page`;
-}
-
-/** The heading that starts a day on the timeline: "Tue Dec 15". */
-export function dayHeading(at: string): string {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-  }).formatToParts(new Date(at));
-  const part = (type: string) => parts.find((one) => one.type === type)?.value ?? "";
-  return `${part("weekday")} ${part("month")} ${part("day")}`;
-}
-
-export function sameDay(a: string, b: string): boolean {
-  return new Date(a).toDateString() === new Date(b).toDateString();
 }
 
 type Around = {

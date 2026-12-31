@@ -5,6 +5,7 @@ import { LimitStop, stopped } from "./FreeAdsStop";
 import { clipFixName, clipFixTitle, MarkClipFix, type OpenMarkFix } from "./MarkClipFix";
 import { attachmentAd, messageAd } from "./scenes";
 import { FullscreenFrame } from "./FullscreenFrame";
+import { OtherProductCard } from "./OtherProductCard";
 import { usePreloadWhenNear } from "./nearScreen";
 
 /** A notice's own row: its text, which may open the clip it is about, and what it carries. A
@@ -38,6 +39,7 @@ export function NoticeRow({
         </div>
       )}
       {message.wants_more_ads && stopped(freeAds) && <LimitStop limit={freeAds} />}
+      {message.other_product && <OtherProductCard product={message.other_product} />}
     </>
   );
 }
@@ -180,7 +182,12 @@ export function joinStarts(messages: Message[], multiAd: boolean): Message[] {
 }
 
 export function isRoutineNotice(message: Message): boolean {
-  return message.role === "notice" && message.level !== "problem" && !message.tries;
+  return (
+    message.role === "notice" &&
+    message.level !== "problem" &&
+    !message.tries &&
+    !message.other_product
+  );
 }
 
 /** Consecutive routine notices share a list. Requests and tries keep their own place. */

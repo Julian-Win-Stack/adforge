@@ -20,7 +20,7 @@ from django.utils import timezone
 from adforge import monitoring, tracing
 from adforge.retry import OutsideServiceDown
 from chat import messages, owner_waiting, picture_progress
-from chat.models import Message, Session
+from chat.models import Message, OtherProduct, Session
 from gateway.gateway import asking_again, charged_to, checked_before_paid_work
 from gateway.models import ModelCall
 from gateway.types import (
@@ -68,8 +68,11 @@ from . import (
     one_agent_filming,
     one_agent_pictures,
     one_agent_scenes,
+    other_products,
+    own_chats,
     page_customer_photos,
     page_panel,
+    page_reads,
     page_video_watch,
     pause,
     producer_page,
@@ -83,7 +86,7 @@ from .loop import (
     why_it_failed,
     why_it_failed_plainly,
 )
-from .models import AUTOMATIC_PAGE_CALL, REPLAN_GO, SystemNote
+from .models import AUTOMATIC_PAGE_CALL, REPLAN_GO, SystemNote, ToolCall
 from .producer import PRODUCER, STEP_NAMES
 from .producer_common import _listed, listed_numbers
 from .producer_versions import awaits_first_review, publish_first_joins
@@ -168,16 +171,34 @@ def run_producer(session_id: str) -> None:
         return
     finally:
         tracing.flush()
+    # Another product the owner asked for doesn't wait for this chat to work again.
+    moved = _opened_despite_the_stop(session)
     # No producer is working any more, so the next message starts one.
     with transaction.atomic():
         publish_first_joins(session, producer_copy=copy, review_interrupted=True)
-        loop.say_it_stopped(session, told, f"The producer stopped: {why}.", kind=kind)
+        why = f"The producer stopped: {why}."
+        if moved and kind != notices.AD_BLOCKED_BY_FILTER:
+            notices.record(session, notices.PRODUCER_GAVE_UP, why, Message.Level.PROBLEM)
+        else:
+            full = own_chats.full_chat_product(session) if kind == notices.CHAT_FULL else None
+            loop.say_it_stopped(
+                session, told, why, kind=kind, other_product=full.pk if full else None
+            )
         stopped = Session.objects.filter(pk=session_id, producer_copy=copy).update(
             producer_running=False, **LET_GO
         )
         # A result that arrived while this copy held the session could not wake it.
         if stopped and _review_result_arrived(session, started_at) and not loop.on_hold(session):
             wake_producer(session_id)
+
+
+def _opened_despite_the_stop(session: Session) -> bool:
+    """Whether a chat opened for another product as this one stopped on a failure."""
+    try:
+        return own_chats.open_waiting(session)
+    except Exception:
+        logger.exception("No chat opened for another product as %s stopped", session.pk)
+        return False
 
 
 # What a producer copy writes as it lets go of its session.
@@ -293,14 +314,43 @@ def _work_on(session: Session, copy: UUID) -> loop.WorkEnd:
     sent, a scene step's result, the shop owner's pause or the swap.
     Gives the number of the last message read."""
     page_panel.take_pastes(session)
+    if (read := own_chats.open_after_a_filter_stop(session)) is not None:
+        # The stopped ad isn't carried on with: the owner moved on to another product.
+        return loop.WorkEnd(read, withdrawn_wake=True)
     card_picks.assemble_after_swaps(session)
-    return loop.run(
+    end = loop.run(
         PRODUCER,
         session,
         woken_by=_woken_by(session),
-        before_turn=producer_page.start_owner_link,
+        before_turn=_AppCalls(),
         before_reply=partial(publish_first_joins, session, producer_copy=copy),
     )
+    own_chats.open_waiting(session)
+    return end
+
+
+class _AppCalls:
+    """The calls the app makes for the Producer before its turns, with the session row locked:
+    looking at new links, reading the owner's product link, and handing over a page whose read
+    the owner's message overtook. While that page is still being read, the last one waits for
+    it, so it comes only as a run starts with nothing unread: the owner is answered by then."""
+
+    def __init__(self) -> None:
+        self._starting = True
+
+    def __call__(self, session: Session) -> ToolCall | None:
+        starting, self._starting = self._starting, False
+        if session.paused_at is not None:
+            return None
+        call = other_products.look_at_new_links(session) or producer_page.start_owner_link(session)
+        if call is not None:
+            return call
+        unread = session.messages.filter(
+            role=Message.Role.USER, seq__gt=session.producer_read_up_to
+        )
+        if page_reads.ready(session) or (starting and not unread.exists()):
+            return page_reads.follow_up(session)
+        return None
 
 
 def _woken_by(session: Session) -> list[str]:
@@ -344,6 +394,8 @@ def _more_to_read(session: Session, end: loop.WorkEnd) -> bool:
         call_id__startswith=AUTOMATIC_PAGE_CALL, finished_at__isnull=True
     ).exists():
         return True
+    if page_reads.owed(session) is not None:
+        return True
     # On hold, only the shop owner wakes it: a step's result and the pause's note wait for
     # their next word, and no Nudge is given (spec #1183).
     held = session.on_hold_since is not None
@@ -385,7 +437,7 @@ def _nudge(session: Session) -> bool:
     Each nudge and stop is recorded. Called under the session's lock."""
     spoke = session.messages.filter(role=Message.Role.USER).order_by("seq").last()
     since = spoke.created_at if spoke is not None else session.created_at
-    if _chat_is_waiting(session, since):
+    if _chat_is_waiting(session, since) or own_chats.handed_over_since(session, since):
         return False
     left = _whats_left(session, since)
     if left is None:
@@ -694,8 +746,15 @@ def working_chats(chats: QuerySet[Session]) -> QuerySet[Session]:
         )
         .values("product__session")
     )
+    # A chat stopped as another opened in its place only finishes what it last asked about its
+    # page, so that holds no place.
+    left = OtherProduct.objects.filter(
+        state=OtherProduct.State.OPENED, session__paused_at__isnull=False
+    ).values("session")
     return chats.filter(deleted_at__isnull=True).filter(
-        Q(producer_running=True) | Q(pk__in=steps) | Q(pk__in=watches) | Q(pk__in=customer_photos)
+        Q(producer_running=True)
+        | Q(pk__in=steps)
+        | ((Q(pk__in=watches) | Q(pk__in=customer_photos)) & ~Q(pk__in=left))
     )
 
 

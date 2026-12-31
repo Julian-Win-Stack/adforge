@@ -166,6 +166,20 @@ test("Done stays off until there is page text and at least one photo", async () 
   expect(done).toHaveProperty("disabled", true);
 });
 
+test("a link alone can be sent with no photo", async () => {
+  const backend = server([said("user", "https://shop.example/p/mug"), cantRead()]);
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  await openChat();
+  const opened = await screen.findByRole("region", { name: "Paste your product page" });
+  await user.click(within(opened).getByLabelText("Page text"));
+  await user.paste("https://shop.example/p/cup\n");
+  expect(within(opened).queryByText("Add at least one photo.")).toBeNull();
+  await user.click(within(opened).getByRole("button", { name: "Done" }));
+
+  expect(backend.sent.at(-1)?.text.trim()).toBe("https://shop.example/p/cup");
+  expect(backend.sent.at(-1)).toMatchObject({ photos: [], pasted_page: "true" });
+});
+
 test("Done sends the page text and photos as one pasted page, says it is checking, and goes away once accepted", async () => {
   const backend = server([said("user", "https://shop.example/p/mug"), cantRead()]);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });

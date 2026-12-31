@@ -5,12 +5,13 @@ error, log line or variable shown in a crash report holds it."""
 
 import logging
 import re
+from collections import Counter
 from collections.abc import Generator, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from html import escape
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import httpx
 from bs4 import BeautifulSoup
@@ -30,11 +31,13 @@ logger = logging.getLogger(__name__)
 
 # Instantly's ue_type: a campaign's email, a received one, one sent by hand or through the
 # API. 4 is scheduled: not sent yet, so not kept.
+_CAMPAIGN = 1
 _RECEIVED = 2
+_BY_HAND = 3
 _SENDERS = {
-    1: OutreachMessage.Sender.JULIAN,
+    _CAMPAIGN: OutreachMessage.Sender.JULIAN,
     _RECEIVED: OutreachMessage.Sender.SHOP,
-    3: OutreachMessage.Sender.JULIAN,
+    _BY_HAND: OutreachMessage.Sender.JULIAN,
 }
 _PAGE = 50
 # What a list is asked for: enough to tell which emails we don't have.
@@ -300,10 +303,11 @@ def _keep(thread: OutreachThread, email: dict[str, Any]) -> bool:
     )
     if not is_new and whole and message.text != text:
         message.text = text
+        message.links_checked_at = None
         if message.pile == OutreachThread.Pile.OTHER:
             # Sorted on a part of its words. A no found there stays one.
             message.pile = OutreachThread.Pile.NOT_SORTED
-        message.save(update_fields=["text", "pile"])
+        message.save(update_fields=["text", "pile", "links_checked_at"])
     return whole
 
 
@@ -390,6 +394,22 @@ _BLOCKS = ["p", "div", "li", "tr", "blockquote", "h1", "h2", "h3", "h4"]
 
 # --- Answering ---
 
+# A web address with its "https://", without what may follow it with no space: a full stop, a
+# bracket, a long dash, a comma and the next address.
+_ADDRESS = re.compile(
+    r"""(https?://(?:(?!,https?://)[^\s<>"“”‘’—–])*[\w/=&#%~+$@-])""",
+    re.IGNORECASE,
+)
+
+
+def email_html(text: str) -> str:
+    """The same words as HTML, each web address a link: not every mail app makes one itself."""
+    words = [
+        f'<a href="{escape(part)}">{escape(part)}</a>' if at % 2 else escape(part)
+        for at, part in enumerate(_ADDRESS.split(text))
+    ]
+    return "".join(words).replace("\n", "<br/>")
+
 
 def reply(thread: OutreachThread, text: str, to: OutreachMessage | None = None) -> OutreachMessage:
     """Send this text as Julian's reply to the email `to`, the shop's newest without one, from
@@ -406,7 +426,7 @@ def reply(thread: OutreachThread, text: str, to: OutreachMessage | None = None) 
         "reply_to_uuid": answered.external_id,
         "eaccount": thread.inbox,
         "subject": subject,
-        "body": {"text": text, "html": escape(text).replace("\n", "<br/>")},
+        "body": {"text": text, "html": email_html(text)},
     }
     try:
         response = _call("POST", "emails/reply", json=asked, seconds=60.0)
@@ -425,6 +445,48 @@ def reply(thread: OutreachThread, text: str, to: OutreachMessage | None = None) 
         raise NotSent("Instantly didn't say if the email went.", may_have_gone=True)
     at = _time(sent.get("timestamp_email")) or timezone.now()
     return keep_sent(thread, sent["id"], text, at)
+
+
+def sent_since(thread: OutreachThread, since: datetime) -> tuple[int, int]:
+    """How many emails went out since then from the inbox this thread is in, and how many of them
+    were no campaign's own."""
+    pages = _pages(
+        "emails",
+        eaccount=thread.inbox,
+        min_timestamp_created=since.astimezone(UTC).isoformat(),
+        fields="id,ue_type",
+    )
+    kinds = [one.get("ue_type") for page in pages for one in page]
+    sent = [kind for kind in kinds if _SENDERS.get(kind or 0) == OutreachMessage.Sender.JULIAN]
+    return len(sent), sum(kind != _CAMPAIGN for kind in sent)
+
+
+def sent_beside_campaigns(since: datetime) -> Counter[str]:
+    """How many emails went out since then from each inbox, by hand or through us, by the inbox's
+    address in small letters. One list for them all."""
+    pages = _pages(
+        "emails",
+        email_type="manual",  # Every email but a campaign's, as in check().
+        min_timestamp_created=since.astimezone(UTC).isoformat(),
+        fields="id,eaccount,ue_type",
+    )
+    return Counter(
+        str(one.get("eaccount")).lower()
+        for page in pages
+        for one in page
+        if one.get("ue_type") == _BY_HAND
+    )
+
+
+def campaign_limit(inbox: str) -> int | None:
+    """How many of its campaigns' emails may go from this inbox a day. None: as many as they like.
+    Emails sent by hand or by us aren't counted in it."""
+    limit = _ask("GET", f"accounts/{quote(inbox, safe='@')}").get("daily_limit")
+    return None if limit is None else int(limit)
+
+
+def set_campaign_limit(inbox: str, limit: int | None) -> None:
+    _ask("PATCH", f"accounts/{quote(inbox, safe='@')}", json={"daily_limit": limit})
 
 
 # --- Being told at once ---

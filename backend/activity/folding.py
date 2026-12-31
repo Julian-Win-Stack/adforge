@@ -6,6 +6,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import replace
 from datetime import datetime, timedelta
+from typing import Any
 
 from . import words
 from .lines import Line, fold
@@ -275,10 +276,22 @@ def _opens_a_tab(line: Line) -> bool:
     said = line.details
     if line.kind != Row.Kind.CLICK or line.folded:
         return False
-    # Before a press said where its link leads, a link with no name was a picture that opens
-    # in a new tab (spec #2138).
-    old_picture = said.get("role") == "link" and not said.get("name") and "to" not in said
-    return bool(said.get("new_tab")) or old_picture
+    return bool(said.get("new_tab")) or _an_old_picture(said)
+
+
+def opens_a_file(line: Line) -> bool:
+    """Whether a press opened a picture or a video by itself, in a new tab."""
+    if line.kind != Row.Kind.CLICK:
+        return False
+    said = line.details
+    known = said.get("what") or str(said.get("to") or "").startswith("/media/")
+    return bool(said.get("new_tab") and known) or _an_old_picture(said)
+
+
+def _an_old_picture(said: dict[str, Any]) -> bool:
+    """Before a press said where its link leads, a link with no name was a picture that opens in a
+    new tab (spec #2138)."""
+    return said.get("role") == "link" and not said.get("name") and "to" not in said
 
 
 def _just_before(presses: list[Line], moment: datetime) -> Line | None:

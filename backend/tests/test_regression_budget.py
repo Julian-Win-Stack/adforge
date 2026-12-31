@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from pydantic import BaseModel
+from pytest_django import Settings
 
 from agents.models import ToolCall
 from evals.regression.budget import PaidCalls, SpendLedger, SpendLimitReached, below_limit
@@ -186,3 +187,21 @@ def test_a_resumed_exhausted_budget_starts_no_more_scenarios(
     assert run(store, scenarios, name="capped", yes=True, pacing=False) == 1
     assert "no new scenario" in store.read_run("capped")["stopped_why"]
     assert not list((store.run_dir("capped") / "attempts").glob("*.json"))
+
+
+def test_a_bench_run_spaces_azure_pictures_at_our_share_of_its_limit(
+    tmp_path: Path, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings.AZURE_PICTURES_PER_MINUTE = 2
+    gaps: dict[str, float] = {}
+    ledger = SpendLedger(tmp_path / "spend.json", Decimal("10"))
+
+    def slot(key: str, *, now: float, gap: float) -> float:
+        gaps[key] = gap
+        return now
+
+    monkeypatch.setattr(ledger, "reserve_slot", slot)
+    ledger.pace("gpt-image-2.6-sunburst", "azure")
+    ledger.pace("gpt-image-2.6-sunburst", "openai")
+
+    assert gaps == {"azure:gpt-image-2.6-sunburst": 30, "openai:gpt-image-2.6-sunburst": 3.1}

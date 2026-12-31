@@ -30,6 +30,8 @@ if TYPE_CHECKING:
     from chat.models import Session
     from jobs.models import Job
 
+    from . import founding_offer
+
 logger = logging.getLogger(__name__)
 
 # How many free ads an account made after ticket #1988 starts with (Julian, Dec 21 2026).
@@ -504,6 +506,8 @@ class Person:
     card: dict[str, Any] | None = None
     # The shop its own link was made for; blank for an account with no such link.
     shop: str = ""
+    # What the account pays for the founding offer, or None while the offer is off.
+    price: founding_offer.Price | None = None
 
 
 def person(user: User) -> Person:
@@ -523,6 +527,7 @@ def person(user: User) -> Person:
         asked_at=account.asked_at,
         card=founding_offer.card_state(user),
         shop=link.shop_name if (link := getattr(user, "shop_link", None)) else "",
+        price=founding_offer.price_of(user) if founding_offer.is_on() else None,
     )
 
 

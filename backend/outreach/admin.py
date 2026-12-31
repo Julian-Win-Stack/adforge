@@ -4,7 +4,7 @@ from django.db.models import QuerySet
 from django.http import HttpRequest
 from django.utils import timezone
 
-from . import shop_links
+from . import link_lock, shop_links
 from .models import (
     AutomaticAd,
     Draft,
@@ -16,6 +16,7 @@ from .models import (
     ShopLink,
     ShopNote,
     WritingRules,
+    WrongLink,
 )
 
 
@@ -94,11 +95,12 @@ class ShopLinkAdmin(admin.ModelAdmin[ShopLink]):
         "opened_at",
         "started_at",
         "switched_off_at",
+        "locked_at",
     ]
     search_fields = ["shop_name", "email", "other_email"]
-    readonly_fields = ["token", "account"]
+    readonly_fields = ["token", "account", "locked_at", "lock_from"]
     raw_id_fields = ["thread"]
-    actions = ["show_links", "switch_off", "switch_on"]
+    actions = ["show_links", "switch_off", "switch_on", "unlock"]
 
     @admin.action(description="Show the links")
     def show_links(self, request: HttpRequest, links: QuerySet[ShopLink]) -> None:
@@ -113,11 +115,27 @@ class ShopLinkAdmin(admin.ModelAdmin[ShopLink]):
     def switch_on(self, request: HttpRequest, links: QuerySet[ShopLink]) -> None:
         links.update(switched_off_at=None)
 
+    @admin.action(description="Unlock")
+    def unlock(self, request: HttpRequest, links: QuerySet[ShopLink]) -> None:
+        link_lock.unlock(links)
+
+
+@admin.register(WrongLink)
+class WrongLinkAdmin(admin.ModelAdmin[WrongLink]):
+    """Looked at here; decided on To send."""
+
+    list_display = ["__str__", "found_at", "dismissed_at"]
+    list_select_related = ["message__thread"]
+    raw_id_fields = ["message", "shop_link", "shared_video"]
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return False
+
 
 @admin.register(Draft)
 class DraftAdmin(admin.ModelAdmin[Draft]):
-    list_display = ["thread", "kind", "state", "made_at", "sent_at"]
-    list_filter = ["kind", "state"]
+    list_display = ["thread", "kind", "state", "made_at", "sent_at", "automatic"]
+    list_filter = ["kind", "state", "automatic"]
     list_select_related = ["thread"]
     search_fields = ["thread__shop_name", "thread__shop_email"]
     raw_id_fields = ["thread", "sessions", "last_message"]
@@ -160,8 +178,18 @@ class WritingRulesAdmin(admin.ModelAdmin[WritingRules]):
 class OutreachSettingsAdmin(admin.ModelAdmin[OutreachSettings]):
     """Looked at here; the switches themselves are on "How I write to shops"."""
 
-    list_display = ["__str__", "automatic_reply_on_since", "automatic_ads_on_since"]
-    readonly_fields = ["automatic_reply_on_since", "automatic_ads_on_since", "automatic_ads_by"]
+    list_display = [
+        "__str__",
+        "automatic_reply_on_since",
+        "automatic_follow_ups_on_since",
+        "automatic_ads_on_since",
+    ]
+    readonly_fields = [
+        "automatic_reply_on_since",
+        "automatic_follow_ups_on_since",
+        "automatic_ads_on_since",
+        "automatic_ads_by",
+    ]
 
     def has_add_permission(self, request: HttpRequest) -> bool:
         return False

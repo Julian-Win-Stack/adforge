@@ -107,6 +107,7 @@ def test_a_new_session_is_named_from_the_users_first_message(
         "pasted_page": False,
         "pasted_page_result": "",
         "wants_pasted_page": None,
+        "other_product": None,
         "wants_more_photos": False,
         "wants_more_ads": False,
         "plan_card": None,
@@ -115,6 +116,8 @@ def test_a_new_session_is_named_from_the_users_first_message(
         "watch": None,
         "sending_now": False,
     }
+    # Who sent it is kept, for telling a shop's words from staff's.
+    assert Message.objects.get(session_id=session_id, role="user").sent_by is not None
 
 
 def test_a_session_started_with_only_photos_is_named_by_the_first_words_the_user_types(

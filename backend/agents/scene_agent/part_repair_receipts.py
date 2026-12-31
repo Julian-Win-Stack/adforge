@@ -3,7 +3,7 @@
 from typing import Any
 
 from agents.models import ToolCall
-from gateway.gateway import charged_to, edit_picture
+from gateway.gateway import charged_to, edit_picture, unfinished_on_azure
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
 
@@ -17,7 +17,7 @@ class RepairEdits:
     def __call__(self, **request: Any) -> str:
         # The same target can make the same logical sends with newly stored crop files.
         self.send += 1
-        marker = {"target": self.target, "send": self.send, "route": request.get("picture_service")}
+        marker = {"target": self.target, "send": self.send}
         receipt = (
             self.call.model_calls.filter(
                 handoff__details__owner_part_repair__target=self.target,
@@ -26,14 +26,13 @@ class RepairEdits:
             .order_by("-pk")
             .first()
         )
-        if receipt is None:
+        if receipt is None or unfinished_on_azure(receipt):
             with charged_to(self.call, save_picture_intent=True):
                 return edit_picture(**request, details={"owner_part_repair": marker})
         if (
             receipt.purpose != request["purpose"]
             or receipt.handoff.get("prompt") != request["prompt"]
             or receipt.handoff.get("size") != request.get("size")
-            or receipt.handoff["details"]["owner_part_repair"] != marker
         ):
             raise RuntimeError("The saved request does not match this part repair.")
         output = receipt.output or {}

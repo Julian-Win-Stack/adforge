@@ -10,6 +10,7 @@ from collections.abc import Collection, Sequence
 from datetime import datetime
 from typing import Annotated, Any, Literal, Self, get_args
 
+from django.contrib.auth.models import User
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
@@ -30,9 +31,17 @@ from adforge import file_store
 from chat import messages, waiting_messages
 from chat.models import Message, Session
 from jobs import library_items, notices, pace, product_look, product_options, real_pictures
+from jobs.clothes_ad import LONGER_SHOTS, has_longer_shots, is_clothes_ad
+from jobs.clothes_ad_notes import (
+    CLOTHES_AD_PICK_PICTURES_NOTE,
+    CLOTHES_AD_PLAN_NOTE,
+    DEC29_CLOTHES_AD_PLAN_NOTE,
+)
 from jobs.library import library_of
 from jobs.models import Job, PlanCard, ProducedItem, Scene
 from jobs.picture_rules import (
+    CLOTHES_AD_ACTION,
+    CLOTHES_AD_PEOPLE_BEFORE_PLAN,
     LAST_RESORT_FACT,
     ONE_PHOTO_PLAN_FACT,
     PEOPLE_BEFORE_PLAN,
@@ -45,7 +54,7 @@ from jobs.picture_rules import (
 from jobs.tasks import prepare_real_pictures_later
 from jobs.try_on_notes import TRY_ON_PICK_PICTURES_NOTE, TRY_ON_PLAN_NOTE
 
-from . import free_ads, try_on
+from . import free_ads, page_reads, try_on
 from .loop import Refused, Tool
 from .models import ToolCall
 from .owner_duration import owner_ad_duration
@@ -122,8 +131,9 @@ OLD_STORY_SHOTS_NOTE = (
     "makes it look different from the other one and the camera far enough back to see where we "
     "are."
 )
-# What a picked try-on's detail says in place of the story's shape and scenes.
+# What the detail of a picked try-on or clothes ad says in place of the story's shape and scenes.
 A_TRY_ON = "This idea is a try-on, not a story."
+A_CLOTHES_AD = "This idea is the clothes ad: short shots, not a story."
 TRY_ON_SPECIAL = "What is special about this piece, and what the buyer gets from it"
 TRY_ON_SHOWN = "How the scenes show it"
 SHOOTING_NOTE_SHORT = (
@@ -747,6 +757,11 @@ class ShowPlanCard(Tool):
         job = call.session.jobs.first()
         if job is None or not page_read(job):
             raise Refused("the product page hasn't been read yet, and the ideas are made from it.")
+        if page_reads.owed(call.session) is not None:
+            raise Refused(
+                "the product page is still being read, and the ideas are made from it. The app "
+                "gives it to you as soon as it is read."
+            )
         card_tool, changed = self._tidied(job)
         if problem := card_tool._problem(job):
             notices.record(
@@ -1477,6 +1492,7 @@ def ask_changes(
     choices: dict[str, int] | None = None,
     answered: list[str] | None = None,
     own_ticks: bool | None = None,
+    sent_by: User | None = None,
 ) -> Message:
     """Post the owner's notes on named ideas as their message, which wakes the Producer. The
     card stays open; nothing is made. What they had done on the card (ticks, typed answers,
@@ -1506,7 +1522,7 @@ def ask_changes(
         said = "Change these ideas:\n" + "\n".join(
             f"“{ideas[index]['title']}”: {note}" for index, note in sorted(kept.items())
         )
-        return messages.add(session, role=Message.Role.USER, text=said)
+        return messages.add(session, role=Message.Role.USER, text=said, sent_by=sent_by)
 
 
 def keep_draft(
@@ -1775,6 +1791,7 @@ _NOT_SHOWN = {
     "special_shot",
     "reason_seen",
     "shows_gift_box",
+    LONGER_SHOTS,
 }
 
 
@@ -1935,6 +1952,7 @@ def answer(
     *,
     ideas: list[int] | None = None,
     answers: dict[str, str] | None = None,
+    sent_by: User | None = None,
 ) -> Message:
     """Keep the owner's answer and post the chat message that wakes the Producer. An answer
     typed under a question is kept in the owner's words: the Producer reads it before anything
@@ -2017,7 +2035,11 @@ def answer(
         if choices is None:
             said = f"{USE_THE_PICKS}\n{said}"
         message = messages.add(
-            session, role=Message.Role.USER, text=said, answers_plan_card=card.pk
+            session,
+            role=Message.Role.USER,
+            text=said,
+            answers_plan_card=card.pk,
+            sent_by=sent_by,
         )
         if option and job is not None:
             _tell_no_photo(job, option)
@@ -2544,15 +2566,16 @@ def _idea_detail(idea: dict[str, Any], *, whole_ad: bool, special: str) -> str:
         detail += f" The change the ad shows: {change}"
     if story := idea.get("story"):
         detail += f" The story you wrote for it: {story}"
-    a_try_on = is_try_on(idea)
-    if a_try_on:
-        detail += f" {A_TRY_ON}"
+    a_clothes_ad = is_clothes_ad(idea)
+    shows_clothes = a_clothes_ad or is_try_on(idea)
+    if shows_clothes:
+        detail += f" {A_CLOTHES_AD if a_clothes_ad else A_TRY_ON}"
     elif shape := idea.get("story_shape"):
         detail += f" The story's shape: {shape}."
     older = _in_the_older_form(idea)
     story_scenes = ""
-    if a_try_on:
-        detail += _try_on_specials(idea)
+    if shows_clothes:
+        detail += _clothes_specials(idea)
     else:
         story_scenes = _older_story_scenes(idea) if older else _story_scenes(idea)
         detail += story_scenes
@@ -2563,11 +2586,11 @@ def _idea_detail(idea: dict[str, Any], *, whole_ad: bool, special: str) -> str:
             + _shot_story_lines(shot)
             for number, shot in enumerate(shots, start=1)
         )
-        if not a_try_on and any(_written(shot.get("must_be_seen")) for shot in shots):
+        if not shows_clothes and any(_written(shot.get("must_be_seen")) for shot in shots):
             detail += f" {SHOOTING_NOTE_SHORT}"
         if story_scenes and not older:
             detail += f" {STORY_SCENES_NOTE}"
-        if not a_try_on and any(
+        if not shows_clothes and any(
             _written(shot.get(box))
             for shot in shots
             for box in ("does_for_story", "different_at_end", "done_because")
@@ -2610,8 +2633,8 @@ def _story_scenes(idea: dict[str, Any]) -> str:
     return said
 
 
-def _try_on_specials(idea: dict[str, Any]) -> str:
-    """What is special about the clothes and how the try-on shows each, from the boxes that
+def _clothes_specials(idea: dict[str, Any]) -> str:
+    """What is special about the clothes and how the ad shows each, from the boxes that
     hold a story's need and proof in the other ideas."""
     said = ""
     for box, label in (
@@ -2779,15 +2802,32 @@ def _plan_guidance(job: Job | None, ideas: Sequence[dict[str, Any] | None]) -> s
     guidance.extend((REAL_PICTURE_ORDER, REAL_PICTURE_FACTS, LAST_RESORT_FACT, CLOSEST_PHOTO_SHOT))
     # The idea's shots carry no picture: each gets its own here, once the idea is picked.
     try_ons = [idea for idea in ideas if idea is not None and is_try_on(idea)]
-    if not try_ons or len(try_ons) < len(ideas):
+    clothes_ads = [idea for idea in ideas if idea is not None and is_clothes_ad(idea)]
+    only_clothes_ads = bool(clothes_ads) and len(clothes_ads) == len(ideas)
+    people = not ideas or any(face_kind(idea or {}) != "no_one" for idea in ideas)
+    if not ideas or len(try_ons) + len(clothes_ads) < len(ideas):
         guidance.extend((PICK_PICTURES_NOTE, SHOOTING_NOTE))
     if try_ons:
-        titles = ", ".join(f"“{idea.get('title', '')}”" for idea in try_ons)
-        which = f"For {titles}. " if len(ideas) > 1 else ""
+        which = _for_titles(try_ons, ideas)
         guidance.append(f"{which}{TRY_ON_PICK_PICTURES_NOTE}\n{TRY_ON_PLAN_NOTE}")
-    if not ideas or any(face_kind(idea or {}) != "no_one" for idea in ideas):
-        guidance.append(PEOPLE_BEFORE_PLAN)
+    for longer, plan_note in ((False, DEC29_CLOTHES_AD_PLAN_NOTE), (True, CLOTHES_AD_PLAN_NOTE)):
+        if told := [idea for idea in clothes_ads if has_longer_shots(idea) is longer]:
+            which = _for_titles(told, ideas)
+            guidance.append(f"{which}{CLOTHES_AD_PICK_PICTURES_NOTE}\n{plan_note}")
+    if clothes_ads and people and not only_clothes_ads:
+        # The general people note below stays for the other ideas.
+        guidance.append(f"{_for_titles(clothes_ads, ideas)}{CLOTHES_AD_ACTION}")
+    if people:
+        guidance.append(CLOTHES_AD_PEOPLE_BEFORE_PLAN if only_clothes_ads else PEOPLE_BEFORE_PLAN)
     return "\n".join(guidance)
+
+
+def _for_titles(told: list[dict[str, Any]], ideas: Sequence[dict[str, Any] | None]) -> str:
+    """Which of the picked ideas a note is for, or nothing when only one was picked."""
+    if len(ideas) < 2:
+        return ""
+    titles = ", ".join(f"“{idea.get('title', '')}”" for idea in told)
+    return f"For {titles}. "
 
 
 def for_producer(card: PlanCard) -> str:
@@ -3200,7 +3240,12 @@ class TakeOwnersIdea(AdTool):
             if problem := _ideas_problem([(change.replaces, idea)], given):
                 raise _ChangeNotKept(problem)
             checked.append((change.replaces, idea))
-            kept[str(change.replaces - 1)] = try_on.mark(_saved_idea(idea, given), job.session)
+            index = change.replaces - 1
+            kept[str(index)] = try_on.mark(_saved_idea(idea, given), job.session)
+            replaced = card.card["questions"][0]["choices"][index]
+            if try_on.holds_older_clothes_ad([replaced]):
+                # No new card is shown, so the idea keeps the words its chat was given.
+                kept[str(index)].pop(LONGER_SHOTS, None)
         return kept, _not_real_lines(job, checked)
 
     def _choices(

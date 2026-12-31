@@ -21,7 +21,6 @@ from agents import show_pictures
 from agents.models import ToolCall
 from agents.tasks import restart_dead_producers
 from chat.models import Message
-from gateway import gateway
 from gateway.fake import FakeModel, meanwhile, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, Picture, PictureQuality, RefusedForMoney
@@ -270,6 +269,7 @@ def test_a_standalone_picture_is_paid_for_and_posted_once_across_a_worker_restar
     assert fake_model.picture_qualities == ["medium"]
 
 
+@pytest.mark.usefixtures("messages_wait")
 def test_a_picture_tool_can_only_use_chat_pictures_from_its_own_turn(
     fake_model: FakeModel, say: Say
 ) -> None:
@@ -669,27 +669,25 @@ def test_a_reference_the_library_doesnt_hold_is_refused_before_anything_is_paid(
 @pytest.mark.parametrize(
     ("standalone", "quality"), [(False, "high"), (True, "medium")], ids=["ad", "standalone"]
 )
-def test_a_picture_refused_for_money_is_drawn_on_azure_and_stored(
+def test_a_picture_azure_refuses_is_drawn_on_openai_at_the_same_quality_and_stored(
     fake_model: FakeModel,
     library: Job,
     say: Say,
     settings: Settings,
-    monkeypatch: Any,
     standalone: bool,
     quality: str,
 ) -> None:
     settings.AZURE_PICTURES_KEY = "azure-key"
     settings.AZURE_PICTURES_BASE_URL = "https://ours.openai.azure.com/openai/v1/"
-    monkeypatch.setattr(gateway, "_wait", lambda _: None)
-    fake_model.respond("make_picture", RefusedForMoney("insufficient_quota"))
+    fake_model.respond("make_picture", *[BlockedBySafetyFilter("refused")] * 2)
     fake_model.respond("check_made_picture", PASSES)
     drawn_before = len(fake_model.pictures_drawn_on)
 
     call = making(fake_model, say, references=[1, 2], standalone=standalone)
 
-    assert fake_model.pictures_drawn_on[drawn_before:] == ["openai", "azure"]
-    assert fake_model.picture_qualities[drawn_before:] == [quality, quality]
-    assert [row.handoff["quality"] for row in asked("make_picture")] == [quality, quality]
+    assert fake_model.pictures_drawn_on[drawn_before:] == ["azure", "azure", "openai"]
+    assert fake_model.picture_qualities[drawn_before:] == [quality] * 3
+    assert [row.handoff["quality"] for row in asked("make_picture")] == [quality] * 3
     assert call.answer == "made"
     assert library_of(library)[2].source == Made(references=[1, 2])
 

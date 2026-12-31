@@ -11,7 +11,7 @@ from django.db import transaction
 
 from chat.models import Message
 from gateway import catalog
-from gateway.gateway import before_paying, edit_picture, running_tool
+from gateway.gateway import before_paying, edit_picture, running_tool, unfinished_on_azure
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
 from jobs import joined_pages, notices, product_guides, product_look
@@ -96,6 +96,8 @@ def redraw(
 
         requested_size = catalog.nearest_standard_edit_size(*picture.size)
         record.update(ran=True, requested_size=requested_size)
+        while receipts and unfinished_on_azure(receipts[-1]):
+            receipts.pop()
         if receipts:
             crop, made, reason = _resume(receipts, record)
             if reason:

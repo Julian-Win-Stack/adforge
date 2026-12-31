@@ -23,6 +23,7 @@ from jobs import (
     ad_words,
     assembly,
     card_versions,
+    clothes_ad,
     notices,
     owner_answers,
     stale,
@@ -428,17 +429,24 @@ def _music_levels(ad: ProducedItem) -> str:
     return levels + "."
 
 
+CHECK_FRAMES = "Check for black or frozen frames."
+CHECK_FRAMES_AND_LENGTH = (
+    "Check for black or frozen frames and a length more than half a second off the target."
+)
+
+
 def _first_review(job: Job) -> str:
     """Give the Producer the checks and the scene runs it can still use on its first look."""
     message_check = _message_check(job)
     look = "Then look" if message_check else "Look"
+    # The clothes ad's length is where its cuts land on the beat, not the planned seconds.
+    frames = CHECK_FRAMES if clothes_ad.makes_clothes_ad(job) else CHECK_FRAMES_AND_LENGTH
     review = [
         "Use see with what finished_ad and the ad number to look at the first join once.",
         f"Ad idea: {job.idea}" if job.idea else "",
         *message_check,
         f"{look} for words over a face or the product, cut off, outside the safe area, or "
-        "blinking off for a frame or two. Check for black or frozen frames and a length more than "
-        "half a second off the target.",
+        f"blinking off for a frame or two. {frames}",
         "You can fix the words page or the cuts, or re-make a scene with tries left in its run. "
         "Keep the chosen footage and join again if you changed the ad.",
     ]

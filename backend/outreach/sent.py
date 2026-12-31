@@ -6,12 +6,18 @@ from datetime import datetime
 from django.db import DatabaseError, InterfaceError
 
 from .errors import NotSent
-from .models import OutreachMessage, OutreachThread
+from .models import OutreachMessage, OutreachThread, SideThread
 
 logger = logging.getLogger(__name__)
 
 
-def keep_sent(thread: OutreachThread, external_id: str, text: str, at: datetime) -> OutreachMessage:
+def keep_sent(
+    thread: OutreachThread,
+    external_id: str,
+    text: str,
+    at: datetime,
+    side: SideThread | None = None,
+) -> OutreachMessage:
     """Keep Julian's reply. The next check finds the same email by the same id, so it stays
     one. The email is out by now: with the database failing, whoever sent it must hear that it
     may have gone, never an error that looks like it didn't."""
@@ -19,7 +25,12 @@ def keep_sent(thread: OutreachThread, external_id: str, text: str, at: datetime)
         return OutreachMessage.objects.get_or_create(
             thread=thread,
             external_id=external_id,
-            defaults={"sender": OutreachMessage.Sender.JULIAN, "text": text, "at": at},
+            defaults={
+                "sender": OutreachMessage.Sender.JULIAN,
+                "text": text,
+                "at": at,
+                "side_thread": side,
+            },
         )[0]
     except (DatabaseError, InterfaceError) as error:
         logger.error(

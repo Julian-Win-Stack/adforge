@@ -16,6 +16,7 @@ from activity.models import Row as ActivityRow
 from agents.models import ReadProgress, ToolCall
 from chat import messages, session_copy
 from chat.models import (
+    ChatDevNote,
     DevNote,
     Folder,
     MarkedVideo,
@@ -40,7 +41,7 @@ from jobs.models import (
 )
 from jobs.notices import warnings_for_ad
 from jobs.work import end_card_parts
-from outreach.models import AutomaticAd, Draft, ShopChat
+from outreach.models import AutomaticAd, Draft, ShopChat, WrongLink
 
 from .archived_cards import (  # noqa: F401
     checked_cards,  # noqa: F401 (a fixture)
@@ -417,11 +418,12 @@ def test_every_table_that_belongs_to_a_session_is_copied() -> None:
     # An ask for more ads is the account's, and only names the chat it was asked from; so
     # are a Stripe card page, which names the chat it returns to, and its card. What a page
     # read has found so far only tells the original's ideas wait. A staff note stays with
-    # the chat it was written on, with its statuses, and so does a dev note on its ads. What
+    # the chat it was written on, with its statuses, and so do its dev notes. What
     # a person did stays with the chat it was done in, and so does what they answered under
     # its ads, and where its pointer at Mark a fix ended. The shop
     # it was matched to and that shop's drafts stay with the original too, and so does the mark
-    # that AdForge makes its ad by itself: a copy is staff's own to answer.
+    # that AdForge makes its ad by itself: a copy is staff's own to answer. A video found in an
+    # email to the wrong shop is about that email and the original's link.
     assert set(session_copy.MODELS) == belongs - {
         StepLine,
         ReadProgress,
@@ -433,6 +435,7 @@ def test_every_table_that_belongs_to_a_session_is_copied() -> None:
         Card,
         StaffNote,
         StaffNote.statuses.through,
+        ChatDevNote,
         DevNote,
         ActivityRow,
         PostAnswer,
@@ -440,6 +443,7 @@ def test_every_table_that_belongs_to_a_session_is_copied() -> None:
         ShopChat,
         Draft.sessions.through,
         AutomaticAd,
+        WrongLink,
     }
 
 

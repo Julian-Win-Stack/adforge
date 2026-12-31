@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from typing import Any, Literal
 
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q, QuerySet
+from django.db.models import Exists, OuterRef, QuerySet
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -17,6 +17,7 @@ from pydantic import (
 )
 
 from chat.models import Message
+from gateway.gateway import refused_everywhere
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, Image
 from jobs import (
@@ -34,6 +35,7 @@ from jobs import (
     scene_references,
 )
 from jobs import cast as ad_cast
+from jobs.clothes_ad import makes_clothes_ad, makes_longer_shots
 from jobs.library import LibraryEntry
 from jobs.models import (
     PLAN_CHOICES,
@@ -46,6 +48,10 @@ from jobs.models import (
 )
 from jobs.picture_rules import (
     BEFORE_FILM_FACT,
+    CLOTHES_AD_PEOPLE_BEFORE_FILM,
+    CLOTHES_AD_PEOPLE_FILM_FACT,
+    DEC29_CLOTHES_AD_PEOPLE_BEFORE_FILM,
+    DEC29_CLOTHES_AD_PEOPLE_FILM_FACT,
     OPEN_RULE,
     PACKAGING_FACT,
     PEOPLE_BEFORE_FILM,
@@ -655,7 +661,7 @@ def draw_around_by_default(
     filtered_why = "the picture model's filter refused it"
     if (
         step.prompt
-        and requests.filter(error__startswith=f"{BlockedBySafetyFilter.__name__}:").exists()
+        and refused_everywhere(requests).exists()
         and not requests.filter(
             outcome=ModelCall.Outcome.SUCCEEDED, output__has_key="file"
         ).exists()
@@ -1062,14 +1068,13 @@ def draw(step: SceneStep) -> ProducedItem:
                 step.tool_call, step.scene, product_flags.drawing_limit(step.scene)
             )
         not_laid = result
+    drawings = step.tool_call.model_calls.filter(purpose=DRAW_PURPOSE)
     if (
         step.prompt
-        and not step.tool_call.model_calls.filter(purpose=DRAW_PURPOSE)
-        .filter(
-            Q(outcome=ModelCall.Outcome.SUCCEEDED, output__has_key="file")
-            | Q(error__startswith=f"{BlockedBySafetyFilter.__name__}:")
-        )
-        .exists()
+        and not drawings.filter(
+            outcome=ModelCall.Outcome.SUCCEEDED, output__has_key="file"
+        ).exists()
+        and not refused_everywhere(drawings).exists()
     ):
         raise DrawRequestInterrupted
     fallback = number if not_laid and isinstance(number, int) else None
@@ -1153,7 +1158,15 @@ def with_before_film_fact(scene: Scene, answer: str) -> str:
     if shows_product and (polished := polished_not_filmed(scene.job)):
         answer = f"{answer}\n\n{polished}"
     if one_agent_note.is_people_shot(scene):
-        closing = PEOPLE_FILM_FACT if shows_product else PEOPLE_BEFORE_FILM
+        if makes_clothes_ad(scene.job):
+            if makes_longer_shots(scene.job):
+                fact, people = CLOTHES_AD_PEOPLE_FILM_FACT, CLOTHES_AD_PEOPLE_BEFORE_FILM
+            else:
+                fact = DEC29_CLOTHES_AD_PEOPLE_FILM_FACT
+                people = DEC29_CLOTHES_AD_PEOPLE_BEFORE_FILM
+            closing = fact if shows_product else people
+        else:
+            closing = PEOPLE_FILM_FACT if shows_product else PEOPLE_BEFORE_FILM
         return f"{answer}\n\n{closing}"
     return f"{answer}\n\n{BEFORE_FILM_FACT}" if shows_product else answer
 

@@ -232,6 +232,31 @@ test("an account its email's owner took over offers the sign-in page", async () 
   expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/");
 });
 
+test("a locked link opens once its own email is typed", async () => {
+  const answers: Record<string, Answer> = { open: { body: { state: "locked", detail: "" } } };
+  const backend = fakeBackend(answers);
+  const user = setup();
+  render(<App />);
+  const box = await screen.findByRole("textbox", { name: "Your email" });
+  expect(screen.queryByText(/Copperline/)).toBeNull();
+
+  answers.open = { body: { state: "locked", detail: "This link isn't yours." } };
+  await user.type(box, "info@libas.example");
+  await user.click(screen.getByRole("button", { name: "Open" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("This link isn't yours.");
+
+  answers.open = page(BRACELET);
+  await user.clear(box);
+  await user.type(box, "hello@copperline.example");
+  await user.click(screen.getByRole("button", { name: "Open" }));
+  await screen.findByRole("heading", { name: "Make a free video ad for Copperline" });
+  expect(backend.sent("open").map((one) => (one.body as { email?: string }).email)).toEqual([
+    undefined,
+    "info@libas.example",
+    "hello@copperline.example",
+  ]);
+});
+
 test("a switched-off link shows a plain page", async () => {
   fakeBackend({ open: { status: 404, body: {} } });
   render(<App />);

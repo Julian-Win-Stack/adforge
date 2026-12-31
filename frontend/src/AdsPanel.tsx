@@ -6,7 +6,7 @@ import {
   type CSSProperties,
   type KeyboardEvent,
 } from "react";
-import type { Attachment, SceneTime } from "./api";
+import type { AdOnScreen, Attachment, SceneTime } from "./api";
 import { clock } from "./FinishedAd";
 import { CloseIcon } from "./icons";
 import type { MarkFixSource } from "./MarkFixPanel";
@@ -24,18 +24,13 @@ import type { PostQuestion } from "./postQuestion";
 import { PostQuestionBox } from "./PostQuestionBox";
 import type { FixPointer } from "./fixPointer";
 import { FIX_POINTER_AREA, FixPointerBubble } from "./FixPointerBubble";
-import { DevNoteBox, madeOnLine, spotKey, type ChatDevNotes } from "./DevNotes";
+import { DEV_NOTE_NAME, DevNoteBox, madeOnLine, type ChatDevNote } from "./DevNotes";
 import { CodeIcon } from "./icons";
 import { NARROW, screenIs } from "./screenRoom";
 
-/** A dev-note link opened the chat at one spot (spec #1974): the ad's video of `version`
- * plays from `scene` (as that video numbers it). Each link opened is a new request. */
-export type PanelJump = {
-  ad: number;
-  version: number | null;
-  scene: number | null;
-  request: number;
-};
+/** A dev-note link opened the chat at one ad (spec #1974): its video of `version` plays. Each
+ * link opened is a new request. */
+export type PanelJump = AdOnScreen & { request: number };
 
 /** The version a finished video is: the server's number, or its place for an older server. */
 export function videoVersion(video: { attachment: Attachment }, index: number): number {
@@ -76,7 +71,7 @@ export function AdsPanel({
   earlier,
   postQuestion = null,
   fixPointer = null,
-  devNotes = null,
+  devNote = null,
   jump = null,
 }: {
   id: string;
@@ -93,9 +88,9 @@ export function AdsPanel({
   postQuestion?: PostQuestion | null;
   /** The lit Mark a fix button and its bubble, on a shop owner's first batch of ads. */
   fixPointer?: FixPointer | null;
-  /** Staff only: the chat's dev notes (spec #1974). Null for anyone else. */
-  devNotes?: ChatDevNotes | null;
-  /** Staff only: the spot a dev-note link opened. */
+  /** Staff only: the chat's dev note (spec #1974). Null for anyone else. */
+  devNote?: ChatDevNote | null;
+  /** Staff only: the ad and version a dev-note link opened. */
   jump?: PanelJump | null;
 }) {
   const [drag, setDrag] = useState<{ pointer: number; x: number; y: number; by: number } | null>(
@@ -176,9 +171,6 @@ export function AdsPanel({
               {(one.work.noted.length > 0 || one.work.wholeAd.added > 0) && (
                 <i className="results-panel-tab-noted" aria-label=", has notes" />
               )}
-              {devNotes?.hasAny(one.ad) && (
-                <i className="dev-note-mark" aria-label=", has dev notes" />
-              )}
             </button>
           ))}
         </div>
@@ -198,7 +190,7 @@ export function AdsPanel({
           earlier={earlier?.ad === shown.ad ? earlier : null}
           postQuestion={postQuestion}
           fixPointer={fixPointer}
-          devNotes={devNotes}
+          devNote={devNote}
           jump={jump?.ad === shown.ad ? jump : null}
         />
       </div>
@@ -211,15 +203,12 @@ function EarlierVersion({
   sessionId,
   video,
   number,
-  devNoted = false,
   playing,
   onPlay,
 }: {
   sessionId: string | null;
   video: PanelAd["videos"][number];
   number: number;
-  /** Staff only: this version has a dev note. */
-  devNoted?: boolean;
   playing: boolean;
   onPlay: () => void;
 }) {
@@ -230,10 +219,7 @@ function EarlierVersion({
   });
   return (
     <li aria-current={playing ? "true" : undefined}>
-      <span>
-        Version {number}
-        {devNoted && <i className="dev-note-mark" aria-label=", has dev notes" />}
-      </span>
+      <span>Version {number}</span>
       <button
         type="button"
         className="tap-area"
@@ -268,7 +254,7 @@ function AdView({
   onMarkFix,
   postQuestion,
   fixPointer,
-  devNotes,
+  devNote,
   jump,
 }: {
   sessionId: string | null;
@@ -278,7 +264,7 @@ function AdView({
   postQuestion: PostQuestion | null;
   fixPointer: FixPointer | null;
   onMarkFix: (source: MarkFixSource, trigger: HTMLButtonElement) => void;
-  devNotes: ChatDevNotes | null;
+  devNote: ChatDevNote | null;
   jump: PanelJump | null;
 }) {
   const { work, videos, label } = entry;
@@ -292,10 +278,6 @@ function AdView({
     const index = videos.findIndex((one, at) => videoVersion(one, at) === jump.version);
     return index >= 0 && index < videos.length - 1 ? index : null;
   });
-  // The jump whose seek is still to do: done once the video can seek.
-  const seekFor = useRef<number | null>(jump?.request ?? null);
-  // Whether the whole-ad dev note shows: staff's choice, else open when it has words.
-  const [wholeChoice, setWholeChoice] = useState<boolean | null>(null);
   const [list, setList] = useState<{ open: boolean; request?: number } | null>(null);
   const listOpen = earlier && list?.request !== earlier.request ? true : (list?.open ?? false);
   const showList = (open: boolean) => setList({ open, request: earlier?.request });
@@ -311,7 +293,7 @@ function AdView({
   const look = usePlayThrough(video, src ?? "");
   const picture = pictureLook(look);
   const isNewest = showing === newest;
-  // The playing video's version, for its dev notes (null while the ad has none).
+  // The playing video's version, for the dev note typed on it (null while the ad has none).
   const showingVersion = showing === null ? null : videoVersion(showing, videos.indexOf(showing));
   const madeOn = showing?.attachment.made_on ?? null;
   const newestShare = useShare({
@@ -336,20 +318,8 @@ function AdView({
   const noted = new Set(work.noted);
   const card = opened === null ? null : work.cards.find((one) => one.scene === opened);
   const openedTime = parts.find((part) => part.scene === opened)?.time ?? null;
-  // The opened scene as the playing video numbers it: where its dev note is kept.
+  // The opened scene as the playing video numbers it.
   const openedNumber = parts.find((part) => part.scene === opened)?.number ?? opened;
-  const wholeSpot = { ad: entry.ad, version: showingVersion, scene: null };
-  const wholeNoted = devNotes?.has(wholeSpot) ?? false;
-  const wholeOpen = wholeChoice ?? wholeNoted;
-
-  /** A dev-note link plays its scene from the start once the video can seek. */
-  function seekToJump() {
-    const player = video.current;
-    if (seekFor.current === null || !jump || !player) return;
-    seekFor.current = null;
-    const time = jump.scene === null ? null : times.find((one) => one.scene === jump.scene);
-    player.currentTime = time?.start ?? 0;
-  }
 
   function press(scene: number | null, time: SceneTime | null) {
     if (scene !== null && opened === scene) {
@@ -402,7 +372,6 @@ function AdView({
               onPause={() => setPlaying(false)}
               onEnded={() => setPlaying(false)}
               onTimeUpdate={(event) => setNow(event.currentTarget.currentTime)}
-              onLoadedMetadata={seekToJump}
             />
             <PlayThroughButton look={look} />
           </FullscreenFrame>
@@ -476,12 +445,6 @@ function AdView({
                     sessionId={sessionId}
                     video={one}
                     number={videoVersion(one, index)}
-                    devNoted={
-                      devNotes !== null &&
-                      [...parts.map((part) => part.number), null].some((scene) =>
-                        devNotes.has({ ad: entry.ad, version: videoVersion(one, index), scene }),
-                      )
-                    }
                     playing={showing === one}
                     onPlay={() => play(index)}
                   />
@@ -492,7 +455,7 @@ function AdView({
       ) : (
         <p className="results-panel-making">This ad is still being made.</p>
       )}
-      {devNotes && (
+      {devNote && (
         <div className="dev-strip">
           <div className="dev-strip-row">
             <span className="dev-strip-name">
@@ -501,23 +464,18 @@ function AdView({
             </span>
             <button
               type="button"
-              className={`icon-button tap-area dev-strip-note${wholeNoted ? " noted" : ""}`}
-              aria-label="Dev note on the whole ad"
-              title="Dev note on the whole ad (only admins see this)"
-              aria-expanded={wholeOpen}
-              onClick={() => setWholeChoice(!wholeOpen)}
+              className={`icon-button tap-area dev-strip-note${devNote.text.trim() ? " noted" : ""}`}
+              aria-label={DEV_NOTE_NAME}
+              title={`${DEV_NOTE_NAME} (only admins see this)`}
+              aria-expanded={devNote.open}
+              onClick={() => devNote.setOpen(!devNote.open)}
             >
               <CodeIcon size={15} />
             </button>
           </div>
           {madeOn && <p className="dev-strip-made">{madeOnLine(madeOn)}</p>}
-          {wholeOpen && (
-            <DevNoteBox
-              key={spotKey(wholeSpot)}
-              spot={wholeSpot}
-              notes={devNotes}
-              label="Dev note on the whole ad"
-            />
+          {devNote.open && (
+            <DevNoteBox note={devNote} onScreen={{ ad: entry.ad, version: showingVersion }} />
           )}
         </div>
       )}
@@ -527,13 +485,11 @@ function AdView({
           {parts.map(({ number, scene, time }) => {
             const playsNow = playing && time !== null && now >= time.start && now < time.end;
             const isNoted = scene !== null && noted.has(scene);
-            const devNoted =
-              devNotes?.has({ ad: entry.ad, version: showingVersion, scene: number }) ?? false;
             return (
               <button
                 key={number}
                 type="button"
-                className={`scene-bar-part tap-area${playsNow ? " playing" : ""}${isNoted ? " noted" : ""}${devNoted ? " dev-noted" : ""}`}
+                className={`scene-bar-part tap-area${playsNow ? " playing" : ""}${isNoted ? " noted" : ""}`}
                 style={time ? { flexGrow: time.end - time.start } : undefined}
                 aria-pressed={scene !== null && opened === scene}
                 aria-label={
@@ -566,14 +522,6 @@ function AdView({
             adLabel={entry.clipAdLabel}
             onMarkFix={onMarkFix}
           />
-          {devNotes && openedNumber !== null && (
-            <DevNoteBox
-              key={spotKey({ ad: entry.ad, version: showingVersion, scene: openedNumber })}
-              spot={{ ad: entry.ad, version: showingVersion, scene: openedNumber }}
-              notes={devNotes}
-              label={`Dev note on scene ${openedNumber}`}
-            />
-          )}
         </div>
       ) : (
         parts.length > 0 && (

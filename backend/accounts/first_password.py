@@ -7,7 +7,8 @@ from django.contrib.auth.models import AbstractBaseUser, AnonymousUser, User
 
 # "here": typed in the app. "by_email": from a link mailed to the account's email, because the
 # email was typed on the start page and only its inbox proves whose it is, or because staff
-# switched the link off, and whoever came in with it must not keep the account for good.
+# switched the link off or locked it, and whoever came in with it must not keep the account for
+# good.
 Way = Literal["here", "by_email"]
 
 
@@ -19,4 +20,5 @@ def way(user: AbstractBaseUser | AnonymousUser) -> Way | None:
     link = getattr(user, "shop_link", None)
     if link is None:
         return None
-    return "by_email" if link.email_typed or link.switched_off_at is not None else "here"
+    stopped = link.switched_off_at is not None or link.locked_at is not None
+    return "by_email" if link.email_typed or stopped else "here"
