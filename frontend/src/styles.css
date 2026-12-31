@@ -9392,6 +9392,232 @@ ol.shops-tiles li + li::before {
   margin-top: 16px;
 }
 
+/* Activity's By day: a card per day videos were sent, with the day in numbers and its shops. */
+.days-lead,
+.days-sentence {
+  margin: 0 0 12px;
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+}
+
+.days-lead strong,
+.days-sentence strong,
+.days-row .shops-quiet strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.days-day {
+  margin-bottom: 10px;
+  padding: 0 14px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+  background: var(--surface);
+}
+
+.days-day h3,
+.days-day ul,
+.days-day p {
+  margin: 0;
+}
+
+.days-day ul {
+  padding: 0;
+  list-style: none;
+}
+
+.days-day h4 {
+  margin: 18px 0 4px;
+  color: var(--text-2);
+  font-size: var(--font-size-12);
+  font-weight: 600;
+}
+
+.days-head {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  width: 100%;
+  min-height: 44px;
+  padding: 12px 0 8px;
+  color: var(--text);
+  font-size: var(--font-size-15);
+  font-weight: 700;
+  text-align: left;
+}
+
+.days-caret {
+  width: 10px;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+}
+
+.days-many {
+  margin-left: auto;
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+  font-weight: 400;
+}
+
+.days-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.days-counts li {
+  padding: 5px 9px;
+  border-radius: var(--radius-8);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--font-size-12);
+  white-space: nowrap;
+}
+
+.days-counts strong {
+  margin-right: 2px;
+  color: var(--text);
+  font-size: var(--font-size-14);
+}
+
+.days-counts [data-zero],
+.days-counts [data-zero] strong,
+.days-sentence [data-zero],
+.days-sentence [data-zero] strong {
+  color: var(--text-3);
+}
+
+.days-sentence {
+  display: none;
+}
+
+.days-day .days-note,
+.days-no-email {
+  margin-top: 6px;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+}
+
+.days-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+
+.days-row[data-quiet] {
+  padding: 7px 0;
+}
+
+.days-row[data-picked] {
+  margin-inline: -8px;
+  padding-inline: 8px;
+  border-radius: var(--radius-8);
+  background: var(--surface-2);
+}
+
+.days-top {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  align-items: baseline;
+}
+
+.days-row[data-quiet] .activity-shop-name {
+  color: var(--text-2);
+  font-size: var(--font-size-14);
+}
+
+.days-row[data-quiet] .shops-quiet {
+  font-size: var(--font-size-12);
+}
+
+.days-chip {
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--tone-soft);
+  color: var(--tone);
+  font-size: var(--font-size-12);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.days-sent {
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+}
+
+.days-did {
+  color: var(--text);
+  font-size: var(--font-size-14);
+  overflow-wrap: anywhere;
+}
+
+.days-did [data-warn] {
+  color: var(--warn);
+}
+
+.days-links .activity-thread {
+  font-size: var(--font-size-12);
+}
+
+.days-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 4px;
+}
+
+.days-more {
+  margin-top: 8px;
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--font-size-12);
+  font-weight: 600;
+}
+
+.days-more:hover {
+  background: var(--surface-3);
+}
+
+.days-no-email {
+  margin: 12px 0 4px;
+}
+
+.days-no-email p {
+  margin: 0;
+}
+
+.days-no-email .activity-thread {
+  font-size: inherit;
+}
+
+.days-no-email ul {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  line-height: 1.7;
+}
+
+.days-no-email strong {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+@container shops (max-width: 520px) {
+  .days-counts:not([data-open]) {
+    display: none;
+  }
+
+  .days-day .days-sentence {
+    display: block;
+  }
+}
+
 /* One shop opened: its videos with every person who opened them, then the app. */
 .shop-panel {
   display: flex;
@@ -11771,6 +11997,12 @@ button.shop-words-chip {
   /* The two numbers inside the Watched tile sit 6px apart, under the tile's own button. */
   .shops-tile-parts {
     --tap-room-x: 3px;
+  }
+
+  /* A row's links on By day sit 14px apart, and 6px when they wrap. */
+  .days-links {
+    --tap-room-x: 7px;
+    --tap-room-y: 3px;
   }
 
   /* A shop's pile and Open thread sit 14px apart, with its row's own button above. */

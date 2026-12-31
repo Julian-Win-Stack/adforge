@@ -32,6 +32,7 @@ from . import (
     ready_mail,
     recording,
     screens,
+    sent_days,
     shared_download,
     shared_question,
     shop_chats,
@@ -332,6 +333,17 @@ class Shops(APIView):
 
     def get(self, request: Request) -> Response:
         return Response(shops.everything())
+
+
+class SentDays(APIView):
+    """GET /api/activity/shops/days/: every day a video was sent, with what each shop did with that
+    day's videos (activity/sent_days.py)."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def get(self, request: Request) -> Response:
+        base_url = settings.PUBLIC_APP_URL or request.build_absolute_uri("/")
+        return Response(sent_days.by_day(base_url))
 
 
 class OneShop(APIView):

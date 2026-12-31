@@ -18,6 +18,7 @@ urlpatterns = [
     path("activity/", api.Everyone.as_view()),
     path("activity/links/", api.Links.as_view()),
     path("activity/shops/", api.Shops.as_view()),
+    path("activity/shops/days/", api.SentDays.as_view()),
     path("activity/shops/one/", api.OneShop.as_view()),
     path("activity/chats/", api.ShopChats.as_view()),
     path("activity/chats/<uuid:session_id>/", api.ShopChat.as_view()),
