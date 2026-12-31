@@ -95,7 +95,7 @@ def _chat(session: Session, videos: Iterable[tuple[int, str, Any]]) -> dict[str,
 def _draft_rows() -> list[dict[str, Any]]:
     waiting = list(
         Draft.objects.filter(state=Draft.State.WAITING)
-        .select_related("thread__mailbox")
+        .select_related("thread__mailbox", "last_message")
         .prefetch_related("sessions")
         .order_by("-made_at", "-pk")
     )
@@ -141,6 +141,7 @@ def _draft_rows() -> list[dict[str, Any]]:
                 "writing": draft.write_due_since is not None,
                 "edited": draft.edited_at is not None,
                 "basis": drafts.basis_of(draft),
+                "may_edit": drafts.may_edit(draft, records.newest_email(draft.thread)),
                 "waited": silence.waited_words(since) if since else None,
                 "old_words": _old_words(draft, changed.get(draft.kind), since, hours),
                 "notes": _notes(draft, records),

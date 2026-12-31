@@ -141,6 +141,9 @@ export type DraftRow = Row & {
   /** What its words are for, handed back with staff's own. An older server, while a deploy goes
    * on, has none; nor has a row just saved, until the list comes again. */
   basis?: string;
+  /** False while it waits for a new video's link or for the shop's newer email: words typed now
+   * would be for the old ones. An older server doesn't say. */
+  may_edit?: boolean;
   /** How long the shop has waited for it, "31 hours"; null when it waits for nothing. */
   waited: string | null;
   /** What changed since staff put it in their own words, a line each. It can be sent all the
@@ -192,9 +195,10 @@ export type WrongLink = {
 
 export type ToSendList = { rows: ToSendRow[]; wrongLinks: WrongLink[] };
 
-export async function listToSend(): Promise<ToSendList> {
+export async function listToSend(signal: AbortSignal): Promise<ToSendList> {
   const found = await read<{ rows: ToSendRow[]; wrong_links?: WrongLink[] }>(
     "/api/outreach/to-send/",
+    signal,
   );
   return { rows: found.rows, wrongLinks: found.wrong_links ?? [] };
 }
@@ -321,8 +325,8 @@ export async function pickShop(session: string, thread: number): Promise<ChatSho
   return (await answer.json()) as ChatShopAnswer;
 }
 
-async function read<T>(path: string): Promise<T> {
-  const response = await apiFetch(path);
+async function read<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const response = await apiFetch(path, { signal });
   if (!response.ok) throw new ApiError(`The server answered ${response.status}.`);
   return (await response.json()) as T;
 }

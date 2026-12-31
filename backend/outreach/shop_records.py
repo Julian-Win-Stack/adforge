@@ -83,6 +83,18 @@ class ShopRecords:
         """The shop's emails and Julian's to it, oldest first."""
         return self._emails.get(self._name(thread), [])
 
+    def newest_email(self, thread: OutreachThread) -> OutreachMessage | None:
+        """The newest email of this one thread that is no machine reply, as
+        `drafts.newest_message` has it."""
+        return next(
+            (
+                email
+                for email in reversed(self.emails(thread))
+                if email.thread_id == thread.pk and email.pile != OutreachThread.Pile.MACHINE
+            ),
+            None,
+        )
+
     @cached_property
     def _emails(self) -> dict[str, list[OutreachMessage]]:
         found = OutreachMessage.objects.filter(thread__in=self._shop_of).order_by("at", "pk")

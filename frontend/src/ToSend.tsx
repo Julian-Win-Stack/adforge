@@ -42,6 +42,7 @@ import { OpenThread } from "./ShopThread";
 /** How often the page asks for its rows: often while AdForge writes or sends one. */
 const REFRESH_MS = 10_000;
 const REFRESH_BUSY_MS = 2_000;
+const GIVES_UP_AFTER_MS = 30_000;
 /** A longer message from a shop is cut here until "Show all" is pressed. */
 const SAID_SHOWN = 280;
 
@@ -140,6 +141,7 @@ export function ToSendDialog({
                 text,
                 edited: true,
                 basis: undefined,
+                may_edit: true,
                 writing: false,
                 problem: "",
                 old_words: [],
@@ -366,7 +368,10 @@ function oneAtATime(show: (found: ToSendList) => void, failed: (error: unknown) 
       return following;
     }
     const mine = { done: Promise.resolve(), dropped: false };
-    mine.done = listToSend()
+    // One whose answer never comes, as when the connection dropped, holds up nothing for long.
+    const stop = new AbortController();
+    const tooLong = window.setTimeout(() => stop.abort(), GIVES_UP_AFTER_MS);
+    mine.done = listToSend(stop.signal)
       .then((found) => {
         if (!mine.dropped && !closed) show(found);
       })
@@ -374,6 +379,7 @@ function oneAtATime(show: (found: ToSendList) => void, failed: (error: unknown) 
         if (!mine.dropped && !closed) failed(e);
       })
       .finally(() => {
+        window.clearTimeout(tooLong);
         underWay = null;
       });
     underWay = mine;
@@ -458,7 +464,8 @@ function usePress(onActed: () => Promise<void>) {
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const pressing = useRef(false);
-  async function press(name: string, work: () => Promise<void>): Promise<boolean> {
+  /** `free`: the row can be pressed again before the whole list came again. */
+  async function press(name: string, work: () => Promise<void>, free = false): Promise<boolean> {
     if (pressing.current) return false;
     pressing.current = true;
     setBusy(name);
@@ -470,7 +477,8 @@ function usePress(onActed: () => Promise<void>) {
       worked = false;
       setFailed(inWords(e, "That didn't work. Try again."));
     }
-    await onActed();
+    const listed = onActed();
+    if (!free) await listed;
     pressing.current = false;
     setBusy(null);
     return worked;
@@ -634,11 +642,12 @@ function DraftToSend({
   async function save() {
     if (words === null) return;
     // The row shows his words as soon as they are saved, not once the whole list came again.
-    await press("save", async () => {
+    const work = async () => {
       await saveDraft(row.draft, words, from);
       onSaved(row.id, asSaved(words));
       stopEditing();
-    });
+    };
+    await press("save", work, true);
   }
 
   async function send() {
@@ -707,7 +716,7 @@ function DraftToSend({
         type="button"
         className="text-button outlined tap-area"
         // Also while it waits to be written again: his words win. Not before it has any.
-        disabled={sending || (row.writing && !row.text)}
+        disabled={busy !== null || sending || (row.writing && !row.text) || row.may_edit === false}
         onClick={() => {
           setFrom({ text: row.text, problem: row.problem, basis: row.basis });
           setWords(row.text);

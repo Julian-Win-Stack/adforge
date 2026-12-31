@@ -56,9 +56,10 @@ beforeEach(() => {
     if (!path.endsWith("/api/outreach/to-send/")) return Promise.resolve(Response.json({}));
     listAsked += 1;
     const rows = serverRows();
-    return new Promise((resolve) =>
-      setTimeout(() => resolve(Response.json({ rows, wrong_links: [] })), answerMs),
-    );
+    return new Promise((resolve, reject) => {
+      options?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+      setTimeout(() => resolve(Response.json({ rows, wrong_links: [] })), answerMs);
+    });
   });
 });
 
@@ -141,6 +142,8 @@ test("saved words show at once, and an answer the save overtook never shows the 
   expect(saved).toEqual(["Hi Tom,\n\nMy own words.  "]);
   expect(screen.queryByLabelText("Email to Oakridge Boards")).toBeNull();
   expect(screen.getByText(/My own words\./)).toBeTruthy();
+  // He can send them right away.
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled).toBe(false);
   await pass(2600); // the overtaken answer lands
   expect(screen.getByText(/My own words\./)).toBeTruthy();
   expect(screen.queryByText(/Old words\./)).toBeNull();
@@ -173,4 +176,36 @@ test("a draft with no words yet can't be edited", async () => {
   open();
   await pass(10);
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "Edit" }).disabled).toBe(true);
+});
+
+test("a list that never answers is given up on, and the next one shows", async () => {
+  answerMs = 10 * 60_000;
+  serverRows = () => [row()];
+  open();
+  await pass(5000);
+  answerMs = 100;
+  await pass(41_000);
+  expect(screen.getByText(/Old words\./)).toBeTruthy();
+  expect(screen.queryByText("Couldn't load To send.")).toBeNull();
+});
+
+test("a draft being written for a new video or a newer email can't be edited", async () => {
+  answerMs = 0;
+  serverRows = () => [row({ writing: true, may_edit: false })];
+  open();
+  await pass(10);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Edit" }).disabled).toBe(true);
+});
+
+test("the line counts the drafts that are done", async () => {
+  answerMs = 0;
+  let left = 3;
+  serverRows = () =>
+    [1, 2, 3].map((n) => row({ id: `draft-${n}`, draft: n, thread: n, writing: n <= left }));
+  open();
+  await pass(10);
+  expect(screen.getByText("Writing 3 drafts. This page updates by itself.")).toBeTruthy();
+  left = 1;
+  await pass(2100);
+  expect(screen.getByText("Writing 3 drafts, 2 done. This page updates by itself.")).toBeTruthy();
 });
