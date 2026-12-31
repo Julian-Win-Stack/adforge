@@ -582,19 +582,22 @@ def test_a_step_that_waits_for_a_worker_locks_send_but_a_lost_one_does_not() -> 
 def test_video_emails_ready_to_send_are_on_top(client: APIClient) -> None:
     def row(id: str, **more: Any) -> None:
         thread = a_thread(id, shop_name=id, shop_email=f"{id}@shop.example")
-        Draft.objects.create(thread=thread, text="Hi", **{"kind": "video_ready", **more})
+        Draft.objects.create(thread=thread, **{"text": "Hi", "kind": "video_ready", **more})
 
     row("sent-wrong", send_problem="Instantly is down.")
     row("ready")
     row("reply", kind="unclear_reply")
     row("held", problem="The ads changed since you edited this.")
-    row("writing", write_due_since=NOW)
+    # Only written again: it keeps its place, as it is ready again within seconds.
+    row("writing-again", write_due_since=NOW)
+    row("no-words-yet", text="", write_due_since=NOW)
     row("changing", videos=[{"file": "old.mp4", "link": "old"}])
     a_thread("two-chats", shop_name="pick")
     for _ in range(2):
         a_chat("Ready to send", name=UNIBOX.replace(THREAD_ID, "two-chats"))
     shown = [one["shop"] for one in rows(client)]
-    assert shown == ["ready", "sent-wrong", "pick", "changing", "writing", "held", "reply"]
+    ready = ["writing-again", "ready", "sent-wrong"]
+    assert shown == [*ready, "pick", "changing", "no-words-yet", "held", "reply"]
 
 
 def test_drafts_with_a_doubled_link_are_written_again() -> None:

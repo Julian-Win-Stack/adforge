@@ -257,9 +257,10 @@ def _place(row: dict[str, Any]) -> int:
 
 
 def _is_ready_video(row: dict[str, Any]) -> bool:
-    """Also while it is sent, and when a Send failed: the row stays where he pressed."""
+    """Also while it is sent, and when a Send failed: the row stays where he pressed. One that
+    is only written again keeps its place too, as it is ready again within seconds."""
     is_video = row["kind"] == Draft.Kind.VIDEO_READY
-    return is_video and not (row["writing"] or row["problem"] or row["being_changed"])
+    return is_video and bool(row["text"]) and not (row["problem"] or row["being_changed"])
 
 
 class ToSend(_StaffView):

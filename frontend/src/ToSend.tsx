@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -38,6 +39,7 @@ import { NoteBox } from "./NoteBox";
 import { ReplyPile } from "./ReplyPile";
 import { sessionTitle } from "./sessionTitle";
 import { OpenThread } from "./ShopThread";
+import { useAskBeforeUnload } from "./useAskBeforeUnload";
 
 /** How often the page asks for its rows: often while AdForge writes or sends one. */
 const REFRESH_MS = 10_000;
@@ -71,9 +73,14 @@ export function toSendInPath(): boolean {
   return /^\/to-send\/?$/.test(window.location.pathname);
 }
 
+/** The page as it was closed, for the next time it opens in this tab: how far down it was, and
+ * its rows, which show until the list comes again. */
+export type ToSendKept = { top: number; rows: ToSendRow[] | null; wrongLinks: WrongLink[] };
+
 /** Staff only (ticket #2020): every email to a shop that waits for Send, one row each. */
 export function ToSendDialog({
   notRead = [],
+  kept = null,
   onClose,
   onConnections,
   onOpenChat,
@@ -83,7 +90,9 @@ export function ToSendDialog({
 }: {
   /** A sentence for each mailbox whose replies don't come in. */
   notRead?: string[];
-  onClose: () => void;
+  /** What `onClose` gave the last time, or null the first time. */
+  kept?: ToSendKept | null;
+  onClose: (kept: ToSendKept) => void;
   onConnections: () => void;
   onOpenChat: (sessionId: string) => void;
   /** An email went out: its chats are "Already sent" now. */
@@ -93,13 +102,23 @@ export function ToSendDialog({
   /** Makes a note about one shop a rule for every email of that kind. */
   onUseForEvery: (kind: DraftRow["kind"], text: string) => void;
 }) {
-  const [rows, setRows] = useState<ToSendRow[] | null>(null);
-  const [wrongLinks, setWrongLinks] = useState<WrongLink[]>([]);
+  const [rows, setRows] = useState<ToSendRow[] | null>(kept?.rows?.length ? kept.rows : null);
+  /** The list came since the page opened. Until then the rows are the ones it was closed with. */
+  const [fresh, setFresh] = useState(false);
+  const [wrongLinks, setWrongLinks] = useState<WrongLink[]>(kept?.wrongLinks ?? []);
   const [error, setError] = useState<string | null>(null);
   /** The drafts being changed, whose words are lost when the page closes. */
   const [editing, setEditing] = useState<Set<string>>(new Set());
-  const [skipped, setSkipped] = useState<Skipped | null>(null);
+  /** The last Skip, and the rows that were above it: its line stands where the row was. */
+  const [skipped, setSkipped] = useState<(Skipped & { above: string[] }) | null>(null);
   const dialog = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  useAskBeforeUnload(editing.size > 0);
+
+  const [startsAt] = useState(kept?.top ?? 0);
+  useLayoutEffect(() => {
+    if (body.current) body.current.scrollTop = startsAt;
+  }, [startsAt]);
 
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
@@ -111,6 +130,7 @@ export function ToSendDialog({
     oneAtATime(
       (found) => {
         setRows(found.rows);
+        setFresh(true);
         setWrongLinks(found.wrongLinks);
         setError(null);
       },
@@ -157,14 +177,26 @@ export function ToSendDialog({
   const most = beingWritten ? Math.max(mostWritten, beingWritten) : 0;
   if (most !== mostWritten) setMostWritten(most);
 
-  // A row's button did its work: the row is up to date, and the focus stays in the dialog
-  // when the button went with it.
-  const acted = useCallback(async () => {
-    await load();
+  /** The focus stays in the dialog when a pressed button went with its row. */
+  const keepFocus = useCallback(() => {
     window.requestAnimationFrame(() => {
       if (!dialog.current?.contains(document.activeElement)) dialog.current?.focus();
     });
-  }, [load]);
+  }, []);
+
+  // A row's button did its work: the row is up to date.
+  const acted = useCallback(async () => {
+    await load();
+    keepFocus();
+  }, [load, keepFocus]);
+
+  /** The row gives way to its line at once; the list's next answer confirms it. */
+  function rowSkipped(gone: Skipped) {
+    const ids = rows?.map((row) => row.id) ?? [];
+    setSkipped({ ...gone, above: ids.slice(0, Math.max(0, ids.indexOf(gone.row))) });
+    setRows((now) => now?.filter((row) => row.id !== gone.row) ?? null);
+    keepFocus();
+  }
 
   const editingRow = useCallback((id: string, on: boolean) => {
     setEditing((now) => {
@@ -179,17 +211,72 @@ export function ToSendDialog({
     return editing.size === 0 || window.confirm("Close without saving your changes?");
   }
 
+  const closeAsItIs = () => onClose({ top: body.current?.scrollTop ?? 0, rows, wrongLinks });
+
   function close() {
-    if (mayLeave()) onClose();
+    if (mayLeave()) closeAsItIs();
   }
 
   /** Closes the page, once he agreed to lose changed words, and goes on. */
   function leaveFor(next: () => void) {
     if (!mayLeave()) return;
-    onClose();
+    closeAsItIs();
     next();
   }
   const openChat = (sessionId: string) => leaveFor(() => onOpenChat(sessionId));
+
+  const lines = (rows ?? []).map((row) =>
+    row.kind === "pick" ? (
+      <PickTheAds
+        key={row.id}
+        row={row}
+        onActed={acted}
+        fresh={fresh}
+        onSkipped={rowSkipped}
+        onOpenChat={openChat}
+      />
+    ) : isOwed(row) ? (
+      <VideoOwed
+        key={row.id}
+        row={row}
+        onActed={acted}
+        fresh={fresh}
+        onSkipped={rowSkipped}
+        onStartAd={(page) => leaveFor(() => onStartAd(page, row.thread))}
+        onOpenChat={openChat}
+      />
+    ) : isMadeByItself(row) ? (
+      <MadeByItself key={row.id} row={row} onActed={acted} onOpenChat={openChat} />
+    ) : (
+      <DraftToSend
+        key={row.id}
+        row={row}
+        onActed={acted}
+        fresh={fresh}
+        onSkipped={rowSkipped}
+        onEditing={editingRow}
+        onSaved={saved}
+        onSent={onSent}
+        onOpenChat={openChat}
+        onUseForEvery={(text) => leaveFor(() => onUseForEvery(row.kind, text))}
+      />
+    ),
+  );
+  if (skipped) {
+    const line = (
+      <li key={`skipped ${skipped.key}`} className="to-send-skipped">
+        <SkippedLine
+          skipped={skipped}
+          onUndone={async () => {
+            await acted();
+            // Another row can be skipped meanwhile: its line stays.
+            setSkipped((now) => (now?.key === skipped.key ? null : now));
+          }}
+        />
+      </li>
+    );
+    lines.splice(placeUnder(skipped.above, rows ?? []), 0, line);
+  }
 
   return (
     <div className="dialog-backdrop" onMouseDown={close}>
@@ -219,7 +306,7 @@ export function ToSendDialog({
             {error}
           </p>
         )}
-        <div className="shop-writing-body">
+        <div ref={body} className="shop-writing-body">
           <p className="invite-dialog-text">
             Only you see this. Nothing here goes out until you press Send.
           </p>
@@ -238,16 +325,6 @@ export function ToSendDialog({
               </button>
             </div>
           ))}
-          {skipped && (
-            <SkippedLine
-              key={skipped.key}
-              skipped={skipped}
-              onUndone={async () => {
-                await acted();
-                setSkipped(null);
-              }}
-            />
-          )}
           {beingWritten > 0 && (
             <p className="to-send-said" role="status">
               {writingWords(most, beingWritten)}
@@ -265,42 +342,9 @@ export function ToSendDialog({
               for an email on the Shops page.
             </p>
           )}
-          {rows && rows.length > 0 && (
+          {lines.length > 0 && (
             <ul className="to-send-rows" role="list">
-              {rows.map((row) =>
-                row.kind === "pick" ? (
-                  <PickTheAds
-                    key={row.id}
-                    row={row}
-                    onActed={acted}
-                    onSkipped={setSkipped}
-                    onOpenChat={openChat}
-                  />
-                ) : isOwed(row) ? (
-                  <VideoOwed
-                    key={row.id}
-                    row={row}
-                    onActed={acted}
-                    onSkipped={setSkipped}
-                    onStartAd={(page) => leaveFor(() => onStartAd(page, row.thread))}
-                    onOpenChat={openChat}
-                  />
-                ) : isMadeByItself(row) ? (
-                  <MadeByItself key={row.id} row={row} onActed={acted} onOpenChat={openChat} />
-                ) : (
-                  <DraftToSend
-                    key={row.id}
-                    row={row}
-                    onActed={acted}
-                    onSkipped={setSkipped}
-                    onEditing={editingRow}
-                    onSaved={saved}
-                    onSent={onSent}
-                    onOpenChat={openChat}
-                    onUseForEvery={(text) => leaveFor(() => onUseForEvery(row.kind, text))}
-                  />
-                ),
-              )}
+              {lines}
             </ul>
           )}
         </div>
@@ -412,13 +456,21 @@ function inWords(error: unknown, otherwise: string): string {
   return error instanceof ApiError ? error.message : otherwise;
 }
 
+/** The place in the list right under the nearest of the rows `above` that is still there. */
+function placeUnder(above: string[], rows: ToSendRow[]): number {
+  const ids = rows.map((row) => row.id);
+  const nearest = [...above].reverse().find((id) => ids.includes(id));
+  return nearest === undefined ? 0 : ids.indexOf(nearest) + 1;
+}
+
 /** What the last Skip took off the page, and its way back. `key` tells two Skips apart. */
-type Skipped = { key: string; words: string; undo: () => Promise<void> };
+type Skipped = { key: string; row: string; words: string; undo: () => Promise<void> };
 
 function skippedDraft(row: DraftRow | OwedRow): Skipped {
   const what = isOwed(row) ? "the video owed" : "the email";
   return {
     key: `${row.id} ${Date.now()}`,
+    row: row.id,
     words: `Skipped ${what} to ${row.shop}.`,
     undo: () => unskipDraft(row.draft),
   };
@@ -587,6 +639,7 @@ function timeOf(date: Date): string {
 function DraftToSend({
   row,
   onActed,
+  fresh,
   onSkipped,
   onEditing,
   onSaved,
@@ -596,6 +649,9 @@ function DraftToSend({
 }: {
   row: DraftRow;
   onActed: () => Promise<void>;
+  /** Whether the row is as the server has it now. An old one can't be skipped, nor its ad started:
+   * the shop may have written since, or its ad been started. The server refuses an old Send. */
+  fresh: boolean;
   onSkipped: (skipped: Skipped) => void;
   onEditing: (id: string, on: boolean) => void;
   /** His words for this row are saved. */
@@ -658,7 +714,10 @@ function DraftToSend({
   }
 
   async function skip() {
-    if (await press("skip", () => skipDraft(row.draft))) onSkipped(skippedDraft(row));
+    await press("skip", async () => {
+      await skipDraft(row.draft);
+      onSkipped(skippedDraft(row));
+    });
   }
 
   const sending = row.sending || busy === "send";
@@ -728,7 +787,7 @@ function DraftToSend({
       <button
         type="button"
         className="text-button outlined tap-area"
-        disabled={busy !== null || row.sending}
+        disabled={!fresh || busy !== null || row.sending}
         onClick={() => void skip()}
       >
         Skip
@@ -921,12 +980,14 @@ function MadeByItself({
 function VideoOwed({
   row,
   onActed,
+  fresh,
   onSkipped,
   onStartAd,
   onOpenChat,
 }: {
   row: OwedRow;
   onActed: () => Promise<void>;
+  fresh: boolean;
   onSkipped: (skipped: Skipped) => void;
   onStartAd: (page: OwedPage) => void;
   onOpenChat: (sessionId: string) => void;
@@ -936,7 +997,10 @@ function VideoOwed({
   const begun = row.chats[0];
 
   async function skip() {
-    if (await press("skip", () => skipDraft(row.draft))) onSkipped(skippedDraft(row));
+    await press("skip", async () => {
+      await skipDraft(row.draft);
+      onSkipped(skippedDraft(row));
+    });
   }
 
   return (
@@ -960,6 +1024,7 @@ function VideoOwed({
                 <button
                   type="button"
                   className="text-button primary tap-area"
+                  disabled={!fresh}
                   onClick={() => onStartAd(page)}
                 >
                   Start its ad
@@ -978,7 +1043,7 @@ function VideoOwed({
           <button
             type="button"
             className="text-button outlined tap-area"
-            disabled={busy !== null}
+            disabled={!fresh || busy !== null}
             onClick={() => void skip()}
           >
             Skip
@@ -1020,11 +1085,13 @@ function withLinks(text: string): ReactNode[] {
 function PickTheAds({
   row,
   onActed,
+  fresh,
   onSkipped,
   onOpenChat,
 }: {
   row: PickRow;
   onActed: () => Promise<void>;
+  fresh: boolean;
   onSkipped: (skipped: Skipped) => void;
   onOpenChat: (sessionId: string) => void;
 }) {
@@ -1037,11 +1104,14 @@ function PickTheAds({
 
   const choose = (chosen: string[]) => press("pick", () => pickChats(row.thread, chosen, all));
   async function skip() {
-    if (!(await choose([]))) return;
-    onSkipped({
-      key: `${row.id} ${Date.now()}`,
-      words: `Skipped the email to ${row.shop}.`,
-      undo: () => unskipPick(row.thread, all),
+    await press("pick", async () => {
+      await pickChats(row.thread, [], all);
+      onSkipped({
+        key: `${row.id} ${Date.now()}`,
+        row: row.id,
+        words: `Skipped the email to ${row.shop}.`,
+        undo: () => unskipPick(row.thread, all),
+      });
     });
   }
   const playingRef = useRef<HTMLVideoElement>(null);
@@ -1073,7 +1143,7 @@ function PickTheAds({
           <button
             type="button"
             className="text-button outlined tap-area"
-            disabled={busy !== null}
+            disabled={!fresh || busy !== null}
             onClick={() => void skip()}
           >
             Skip

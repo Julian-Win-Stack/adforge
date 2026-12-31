@@ -10395,11 +10395,21 @@ button.shop-words-chip {
   font-size: var(--font-size-12);
 }
 
-/* At the top of To send: a mailbox that is not read, and the last Skip with its Undo. */
+/* On To send: a mailbox that is not read, on top, and the last Skip with its Undo. */
 .to-send-notice {
   flex-wrap: wrap;
   justify-content: space-between;
   margin-top: 10px;
+}
+
+/* The last Skip, where its row was. */
+.to-send-skipped {
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+
+.to-send-skipped .to-send-notice {
+  margin-top: 0;
 }
 
 .to-send-notice > span {
