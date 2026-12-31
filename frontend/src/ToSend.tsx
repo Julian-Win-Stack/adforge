@@ -131,7 +131,7 @@ export function ToSendDialog({
   }, [list, busy]);
 
   /** His words show the moment they are saved; the list's next answer confirms them. */
-  const saved = useCallback((id: string, text: string) => {
+  const saved = useCallback((id: string, text: string, basis?: string) => {
     setRows(
       (now) =>
         now?.map((row) =>
@@ -140,7 +140,7 @@ export function ToSendDialog({
                 ...row,
                 text,
                 edited: true,
-                basis: undefined,
+                basis,
                 may_edit: true,
                 writing: false,
                 problem: "",
@@ -599,7 +599,7 @@ function DraftToSend({
   onSkipped: (skipped: Skipped) => void;
   onEditing: (id: string, on: boolean) => void;
   /** His words for this row are saved. */
-  onSaved: (id: string, text: string) => void;
+  onSaved: (id: string, text: string, basis?: string) => void;
   onSent: () => void;
   onOpenChat: (sessionId: string) => void;
   onUseForEvery: (text: string) => void;
@@ -643,8 +643,8 @@ function DraftToSend({
     if (words === null) return;
     // The row shows his words as soon as they are saved, not once the whole list came again.
     const work = async () => {
-      await saveDraft(row.draft, words, from);
-      onSaved(row.id, asSaved(words));
+      const basis = await saveDraft(row.draft, words, from);
+      onSaved(row.id, asSaved(words), basis);
       stopEditing();
     };
     await press("save", work, true);
@@ -760,10 +760,18 @@ function DraftToSend({
       ))}
     >
       {row.writing && !editing ? (
-        <div className="to-send-draft" data-writing role="status">
-          <span className="spinner" aria-hidden="true" />
-          Writing this email...
-        </div>
+        <>
+          <div className="to-send-draft" data-writing role="status">
+            <span className="spinner" aria-hidden="true" />
+            {row.text && row.may_edit !== false
+              ? "Writing this email again. Edit it now and your words stay."
+              : "Writing this email..."}
+          </div>
+          {/* The words it has until then: he reads them, and Edit starts from them. */}
+          {row.text && row.may_edit !== false && (
+            <div className="to-send-draft">{withLinks(row.text)}</div>
+          )}
+        </>
       ) : editing ? (
         <div className="shop-words to-send-words">
           <div className="shop-words-shown" aria-hidden="true">

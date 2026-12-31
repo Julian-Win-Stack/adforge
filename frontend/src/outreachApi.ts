@@ -139,7 +139,7 @@ export type DraftRow = Row & {
   writing: boolean;
   edited: boolean;
   /** What its words are for, handed back with staff's own. An older server, while a deploy goes
-   * on, has none; nor has a row just saved, until the list comes again. */
+   * on, has none. */
   basis?: string;
   /** False while it waits for a new video's link or for the shop's newer email: words typed now
    * would be for the old ones. An older server doesn't say. */
@@ -221,14 +221,17 @@ export async function outreachSummary(): Promise<OutreachSummary> {
 }
 
 /** Staff's own words for a draft. Refused, with why, when it is for something else since they
- * started from `from`: an ad finished meanwhile would be lost. Other words alone don't count. */
+ * started from `from`: an ad finished meanwhile would be lost. Other words alone don't count.
+ * Returns the row's new `basis`; an older server gives none. */
 export async function saveDraft(
   draft: number,
   text: string,
   from: { text: string; problem: string; basis?: string },
-): Promise<void> {
+): Promise<string | undefined> {
   const body = { text, shown: from.text, problem: from.problem, basis: from.basis };
-  await send("PUT", `/api/outreach/drafts/${draft}/`, body);
+  const response = await send("PUT", `/api/outreach/drafts/${draft}/`, body);
+  if (response.status === 204) return undefined;
+  return ((await response.json()) as { basis?: string }).basis;
 }
 
 /** Sends the draft as the page shows it, or refuses, with why, when it has changed since.

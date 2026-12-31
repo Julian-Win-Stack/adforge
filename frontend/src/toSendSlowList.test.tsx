@@ -51,7 +51,7 @@ beforeEach(() => {
       const { text, shown, basis } = JSON.parse(String(options.body)) as Record<string, string>;
       saved.push(text);
       savedFrom.push({ shown, basis });
-      return Promise.resolve(new Response(null, { status: 204 }));
+      return Promise.resolve(Response.json({ basis: "after the save" }));
     }
     if (!path.endsWith("/api/outreach/to-send/")) return Promise.resolve(Response.json({}));
     listAsked += 1;
@@ -144,6 +144,13 @@ test("saved words show at once, and an answer the save overtook never shows the 
   expect(screen.getByText(/My own words\./)).toBeTruthy();
   // He can send them right away.
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled).toBe(false);
+  // Or change them again, from what they are for now.
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(savedFrom[1].basis).toBe("after the save");
   await pass(2600); // the overtaken answer lands
   expect(screen.getByText(/My own words\./)).toBeTruthy();
   expect(screen.queryByText(/Old words\./)).toBeNull();
@@ -157,7 +164,11 @@ test("he can edit a draft that waits to be written again, and hands back what it
   serverRows = () => [row({ writing: true, basis: "ads 1" })];
   open();
   await pass(10);
-  expect(screen.getByText("Writing this email...")).toBeTruthy();
+  // He reads the words it has while other ones are written, and is told he can change them.
+  expect(
+    screen.getByText("Writing this email again. Edit it now and your words stay."),
+  ).toBeTruthy();
+  expect(screen.getByText(/Old words\./)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   // It is written meanwhile, and its ads changed too: what he started from is what counts.
   serverRows = () => [row({ text: "New words.", basis: "ads 2" })];
@@ -194,6 +205,8 @@ test("a draft being written for a new video or a newer email can't be edited", a
   serverRows = () => [row({ writing: true, may_edit: false })];
   open();
   await pass(10);
+  expect(screen.getByText("Writing this email...")).toBeTruthy();
+  expect(screen.queryByText(/Old words\./)).toBeNull();
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "Edit" }).disabled).toBe(true);
 });
 

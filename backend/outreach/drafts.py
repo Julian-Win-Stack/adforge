@@ -534,13 +534,14 @@ def _waiting_email(draft_id: int) -> Draft:
 
 def edit(
     draft_id: int, text: str, *, shown: str, problem: str = "", basis: str | None = None
-) -> None:
+) -> str:
     """Julian's own words: they go as he wrote them, links and all, but another shop's start link
     keeps the email here (link_owners.problems). `shown`, `problem` and `basis` are the text he
     started from, the line under it and what it was written for (`basis_of`). A draft that is now
     for something else is not written over, or an ad finished meanwhile would never go. One that
-    was only put in other words since, or waits to be, is his from now on (Julian, Dec 30 2026:
-    his own words always win). Without `basis`, any other text counts as something else."""
+    was only put in other words since, by a model or over the API, or waits to be, is his from
+    now on (Julian, Dec 30 2026: his own words always win). Without `basis`, any other text
+    counts as something else. Returns the draft's `basis` with his words in it."""
     text = text.replace("\r\n", "\n").replace("\x00", "").strip()
     if not text:
         raise Refused("The email is empty.")
@@ -552,7 +553,7 @@ def edit(
             to_look_at = draft.problem in (ADS_CHANGED, WROTE_SINCE) and draft.problem != problem
             changed = basis != basis_of(draft) or to_look_at
         if changed and draft.edited_at and draft.text == text and not draft.problem:
-            return  # Saved by a press whose answer never reached the page.
+            return basis_of(draft)  # Saved by a press whose answer never reached the page.
         if changed or not may_edit(draft, newest_message(draft.thread)):
             raise Refused(
                 "This draft changed while you were editing, so yours is not saved. "
@@ -566,6 +567,7 @@ def edit(
         draft.last_message = newest_message(draft.thread)
         draft.written_late = silence.is_late(draft)
         draft.save()
+        return basis_of(draft)
 
 
 def may_edit(draft: Draft, newest: OutreachMessage | None) -> bool:
@@ -589,12 +591,14 @@ def _answers_its_message(draft: Draft) -> bool:
 
 
 def basis_of(draft: Draft) -> str:
-    """What this draft's words are for: its videos with their links, the email it answers, and
-    Julian's last change. The page gives it back with his words. A video has no link until the
-    words with it are written, so words from before a new video never pass for the ones after."""
+    """What this draft's words are for: its videos with their links, and the email it answers.
+    The page gives it back with his words. A video has no link until the words with it are
+    written, so words from before a new video never pass for the ones after. It doesn't say who
+    wrote last: a script may change a draft while Julian has it open, and his Save wins over that
+    too (Julian, Dec 30 2026). A script's basis is not looked at (to_send_api.DraftText),
+    so it never writes over words it has not read."""
     videos = [[video["file"], video["link"]] for video in draft.videos]
-    answers = [draft.last_message_id, _answers_its_message(draft)]
-    return json.dumps([videos, answers, str(draft.edited_at or "")])
+    return json.dumps([videos, draft.last_message_id, _answers_its_message(draft)])
 
 
 def skip(draft_id: int) -> None:
