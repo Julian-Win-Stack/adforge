@@ -732,6 +732,31 @@ def test_julians_words_come_back_in_another_thread_with_the_same_person() -> Non
     assert kept == draft and kept.thread == second
 
 
+@pytest.mark.parametrize("to_older", [False, True])
+def test_julians_words_follow_a_ready_chat_to_another_thread(to_older: bool) -> None:
+    older = a_thread("second") if to_older else None
+    first = a_thread()
+    session, draft = ready_and_edited()
+    assert draft.thread == first
+    target = older or a_thread("second")
+    chats.pick_shop(session, target)
+    for _ in range(2):
+        drafts.keep()
+    kept = Draft.objects.get(state="waiting", kind="video_ready")
+    assert (kept.pk, kept.thread, kept.text) == (draft.pk, target, draft.text)
+
+
+def test_julians_words_say_so_in_another_thread_when_he_wrote_in_the_old_one() -> None:
+    thread = a_thread()
+    session, draft = ready_and_edited()
+    ready(session, False)
+    wrote(thread, "One moment", at=timezone.now())
+    chats.pick_shop(session, a_thread("second"))
+    ready(session, True)
+    draft.refresh_from_db()
+    assert (draft.state, draft.problem) == ("waiting", drafts.WROTE_SINCE)
+
+
 def test_words_put_away_go_when_the_shop_says_no() -> None:
     a_thread()
     session, _ = ready_and_edited()
@@ -1572,11 +1597,18 @@ def test_five_drafts_are_being_written_until_none_wait(queue: Queue) -> None:
     queue.run()
     assert sorted(queue.written) == sorted(due)
     assert queue.most_at_once == 5
-    # Another check meanwhile adds no more.
+    # Also when more are queued than there are places.
     Draft.objects.update(write_due_since=NOW)
     queue.waiting = [(pk,) for pk in due]
     queue.run()
     assert (len(queue.written), queue.most_at_once) == (24, 5)
+
+
+def test_a_writing_with_no_free_place_ends_and_queues_nothing(queue: Queue) -> None:
+    first, _ = drafts_due(2)
+    queue.held = {(tasks._WRITE_PLACE_LOCK, str(number)) for number in range(5)}
+    tasks.write_draft(first)
+    assert (queue.written, queue.waiting) == ([], [])
 
 
 def test_a_draft_being_written_already_leaves_the_place_to_the_next(queue: Queue) -> None:

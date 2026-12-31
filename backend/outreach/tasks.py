@@ -145,8 +145,8 @@ def keep_drafts() -> None:
 def write_draft(draft_id: int, tried: Sequence[int] = ()) -> None:
     """Write one draft (draft_writing.py), then have the next one written, so that five are being
     written until none wait. Each is a task of its own, so the work on the ads gets its turn in
-    between. `tried` are the drafts this row of tasks already came to and that still wait: only
-    the next `keep_drafts` tries them again."""
+    between. `tried` are the drafts this row of tasks already came to and that still wait: it
+    doesn't try them again, or it could go on for ever."""
     link = None
     place = False
     try:

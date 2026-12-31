@@ -180,8 +180,13 @@ def _keep_video(thread: OutreachThread, draft: Draft | None, shops: chats.Shops)
     elif draft and of_draft != asked:
         _take_off(draft)
         draft = None
+    picked = draft is not None and draft.picked
+    if draft and not draft.edited_at and _put_away(thread, asked):
+        # Its chat came from another thread, whose email in his words was put away only since.
+        draft.delete()
+        draft = None
     if draft is None:
-        draft = _start_video(thread, counting, picked=False)
+        draft = _start_video(thread, counting, picked=picked)
     files = [video.file for one in counting for video in one.videos]
     if files != [video["file"] for video in draft.videos]:
         _new_videos(draft, counting, files)
@@ -228,8 +233,11 @@ def _start_video(thread: OutreachThread, chosen: list[chats.Chat], *, picked: bo
     """The email with these chats' ads: the one in Julian's own words that was put away, as he
     left it (`keep` puts in the ads as they are now), else a new one to write."""
     if draft := _put_away(thread, {one.session.pk for one in chosen}):
+        # Looked at before it changes threads: what he wrote in the old one counts too.
+        if not draft.problem and _julian_wrote_since(draft):
+            draft.problem = WROTE_SINCE
         draft.thread, draft.state, draft.picked = thread, State.WAITING, picked
-        draft.save(update_fields=["thread", "state", "picked"])
+        draft.save(update_fields=["thread", "state", "picked", "problem"])
         return draft
     draft = Draft.objects.create(
         thread=thread,
