@@ -38,6 +38,7 @@ Words that mean something special in this app, or are easily mixed up. How thing
 ### The outreach
 
 - **Outreach thread**: one email conversation with one shop, in Instantly or Gmail.
+- **Side thread**: another Gmail thread of the same outreach thread, begun by a shop's answer that Gmail did not tie to our email.
 - **Mailbox**: Instantly as a whole, or one Gmail account.
 - **Pile**: what a shop's reply was sorted into: clear yes, no, machine reply, or anything else. A thread's pile comes from the shop's newest email that is not a machine reply. Not Instantly's own interest label.
 - **Shop's own link**: `/start/<token>`, one per shop that replied. It makes the shop's account and signs in whoever holds it. Never expires; staff can switch it off, or lock it once it went to another shop: then it asks for the shop's email. Not an invite.
