@@ -158,6 +158,21 @@ def test_what_was_done_on_a_sent_video_alone_is_a_day_it_came(julian: User) -> N
     assert found["shops"][0]["visits"] == "1 real visit · before that: Dec 22"
 
 
+@pytest.mark.parametrize(
+    ("whole", "on_screen", "told"),
+    [
+        (56, 9, "56 s · 9 s on screen"),
+        (8 * 60, 36, "8 min · 36 s on screen"),
+        (18 * 60, 4 * 60, "18 min · 4 on screen"),
+    ],
+)
+def test_a_length_in_seconds_says_so_on_both_numbers(whole: int, on_screen: int, told: str) -> None:
+    look = in_the_app.Look(
+        NOW, NOW + timedelta(seconds=whole), timedelta(seconds=on_screen), "", frozenset(), True
+    )
+    assert in_the_app._length(look) == told
+
+
 def test_a_row_has_at_most_four_lines() -> None:
     busy = shop("busy")
     for start in range(60, 600, 90):
