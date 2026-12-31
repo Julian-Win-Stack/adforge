@@ -212,7 +212,7 @@ export function ChatIcon({ size = 14 }: IconProps) {
   );
 }
 
-/** Angle brackets, as in code: staff's dev note on an ad or a scene. */
+/** Angle brackets, as in code: staff's dev note on a chat's ads. */
 export function CodeIcon({ size = 18 }: IconProps) {
   return (
     <svg {...base(size)} strokeWidth={1.8}>

@@ -104,7 +104,7 @@ export function SessionList({
   onWriting?: () => void;
   /** Staff only: opens the Offer page, the founding offer's words and the Terms. */
   onOffer?: () => void;
-  /** Staff only: opens Dev notes, every note on an ad or scene on this machine. */
+  /** Staff only: opens Dev notes, every chat's note on this machine. */
   onDevNotes?: () => void;
   /** Staff only: how many rows wait on To send; null until it is known. */
   toSendCount?: number | null;

@@ -12345,27 +12345,6 @@ button.shop-words-chip {
   --dev-note-soft: rgba(185, 160, 255, 0.12);
 }
 
-.dev-note-mark {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin-left: 6px;
-  border-radius: 0;
-  background: var(--dev-note);
-  vertical-align: middle;
-}
-
-/* A scene with a dev note: a violet square in its top corner. */
-.scene-bar-part.dev-noted::before {
-  content: "";
-  position: absolute;
-  top: 3px;
-  right: 3px;
-  width: 5px;
-  height: 5px;
-  background: var(--dev-note);
-}
-
 .dev-strip {
   display: flex;
   flex-direction: column;
@@ -12412,13 +12391,6 @@ button.shop-words-chip {
   flex-direction: column;
   gap: 6px;
   margin-top: 10px;
-}
-
-.panel-scene .dev-note {
-  padding: 8px 10px;
-  border-left: 2px solid var(--dev-note);
-  border-radius: var(--radius-8);
-  background: var(--dev-note-soft);
 }
 
 .dev-note-head {
@@ -12492,23 +12464,6 @@ button.shop-words-chip {
 .dev-note-box:focus {
   outline: none;
   border-color: var(--border-focus);
-}
-
-.dev-note-before {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  color: var(--text-3);
-  font-size: var(--font-size-12);
-}
-
-.dev-note-before p {
-  margin: 0;
-  color: var(--text-2);
-  font-size: var(--font-size-13);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
 .dev-note-state {

@@ -1,24 +1,23 @@
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   ApiError,
   DEV_NOTE_DELETED,
   deleteDevNote,
+  getChatDevNote,
   getDevNote,
-  listChatDevNotes,
   listDevNotes,
-  saveDevNote,
+  saveChatDevNote,
+  type AdOnScreen,
   type DevNote,
-  type DevNoteSpot,
   type MadeOn,
 } from "./api";
-import { clock } from "./FinishedAd";
 import { CloseIcon, CodeIcon, CopyIcon } from "./icons";
 import { sessionTitle } from "./sessionTitle";
 import type { SaveState } from "./StaffNotes";
 
-/** Staff's dev notes (spec #1974): a private note on one scene, or the whole ad, of one
- * finished video, each with its own link. Only staff see them; the shop owner and the agent
- * never do. */
+/** Staff's dev notes (spec #1974): one private note per chat, about its ads, with its own link.
+ * Each save remembers the ad and version on screen. Only staff see it; the shop owner and the
+ * agent never do. */
 
 /** How long after the last keystroke a note saves itself (as the chat's My notes box). */
 const SAVE_AFTER_MS = 600;
@@ -27,27 +26,24 @@ const MOST_NOTE_CHARACTERS = 100_000;
 /** How long "Copied" stays on a Copy link button. */
 const COPIED_MS = 1500;
 
-export function spotKey({ ad, version, scene }: DevNoteSpot): string {
-  return `${ad}:${version ?? "-"}:${scene ?? "all"}`;
-}
-
-/** A spot as a dev-note link names it: `?ad=N&version=V&scene=S` on `/chats/<id>`. Null when
- * the address names no ad. */
-export function spotInQuery(search = window.location.search): DevNoteSpot | null {
+/** The ad and version a dev-note link names: `?ad=N&version=V` on `/chats/<id>`. Null when the
+ * address names no ad. */
+export function adInQuery(search = window.location.search): AdOnScreen | null {
   const query = new URLSearchParams(search);
   const whole = (name: string) => {
     const value = query.get(name);
     return value !== null && /^\d+$/.test(value) && Number(value) > 0 ? Number(value) : null;
   };
   const ad = whole("ad");
-  return ad === null ? null : { ad, version: whole("version"), scene: whole("scene") };
+  return ad === null ? null : { ad, version: whole("version") };
 }
 
 /** Which dev-note page an address opens: `/dev-notes` (the list, id null) or
- * `/dev-notes/<id>` (one note). Null on any other address. */
-export function devNotesInPath(): { note: number | null } | null {
-  const found = window.location.pathname.match(/^\/dev-notes(?:\/(\d+))?\/?$/);
-  return found ? { note: found[1] ? Number(found[1]) : null } : null;
+ * `/dev-notes/<id>` (one note: its chat's id, or an old link's number). Null on any other
+ * address. */
+export function devNotesInPath(): { note: string | null } | null {
+  const found = window.location.pathname.match(/^\/dev-notes(?:\/(\d+|[0-9a-f-]{36}))?\/?$/);
+  return found ? { note: found[1] ?? null } : null;
 }
 
 /** "Made on prototype · try-x · 1a2b3c4 · Dec 20, 3:04 AM", or blank parts left out. */
@@ -68,72 +64,170 @@ export function madeOnLine(made: MadeOn): string {
     .join(" · ");
 }
 
-/** "Ad 2 · Version 3 · Scene 4 (0:03 to 0:07)", or "… · Whole ad". */
-export function spotLine(note: DevNote, { short = false } = {}): string {
-  const parts = [`Ad ${note.ad}`];
-  if (note.version !== null) parts.push(short ? `v${note.version}` : `Version ${note.version}`);
-  if (note.scene === null) parts.push("Whole ad");
-  else if (short || note.start === null || note.end === null) parts.push(`Scene ${note.scene}`);
-  else parts.push(`Scene ${note.scene} (${clock(note.start)} to ${clock(note.end)})`);
-  return parts.join(" · ");
+/** The ad and version a note was last typed on, as " · Ad 2 · Version 3" (short: "v3"). Empty
+ * when not known. */
+function typedOn({ ad, version }: DevNote, { short = false } = {}): string {
+  if (ad === null) return "";
+  if (version === null) return ` · Ad ${ad}`;
+  return ` · Ad ${ad} · ${short ? "v" : "Version "}${version}`;
 }
 
-/** One chat's dev notes: loaded once when the chat opens, then kept as each save answers. */
-export type ChatDevNotes = {
-  get: (spot: DevNoteSpot) => DevNote | undefined;
-  /** Whether a spot has a note with words. */
-  has: (spot: DevNoteSpot) => boolean;
-  /** Whether any spot of the ad has a note with words. */
-  hasAny: (ad: number) => boolean;
-  save: (spot: DevNoteSpot, text: string, options?: { keepalive?: boolean }) => Promise<DevNote>;
+/** The open chat's dev note. It lives with the chat, not with its box, so another ad, another
+ * version or a new one arriving never touches the words. */
+export type ChatDevNote = {
+  text: string;
+  state: SaveState;
+  /** The note as the server last had it: null when there is none, or it isn't loaded. */
+  stored: DevNote | null;
+  /** Typing waits for the note, so it can't replace words not seen yet. */
+  loading: "loading" | "failed" | null;
+  /** Whether the box shows: staff's choice, else when the note has words. */
+  open: boolean;
+  setOpen: (open: boolean) => void;
+  change: (text: string, onScreen: AdOnScreen) => void;
+  /** Saves at once what isn't saved yet. */
+  saveNow: () => void;
 };
 
-export function useChatDevNotes(sessionId: string | null): ChatDevNotes | null {
-  const [notes, setNotes] = useState<Map<string, DevNote>>(new Map());
+type Typed = { text: string; onScreen: AdOnScreen };
+
+/** What was typed in each chat and isn't known to be saved, with what was on screen at the last
+ * keystroke. It is kept by chat, outside the page's parts, so leaving a chat, coming back and
+ * opening it anew all go on from the newest words. */
+const unsaved = new Map<string, Typed>();
+/** The saving under way in each chat, until nothing is left to save or a save fails. */
+const saving = new Map<string, Promise<void>>();
+/** The open chat's box, told how its saves go. */
+const watching = new Map<string, (state: SaveState, stored?: DevNote) => void>();
+
+/** Saves a chat's unsaved words, one save at a time, so an older text can't land after a newer
+ * one. Words typed while a save is on its way go next. */
+function saveWords(chat: string): Promise<void> {
+  const under = saving.get(chat);
+  if (under) return under;
+  if (!unsaved.has(chat)) return Promise.resolve();
+  const all = saveAll(chat).finally(() => saving.delete(chat));
+  saving.set(chat, all);
+  return all;
+}
+
+async function saveAll(chat: string): Promise<void> {
+  for (let sending = unsaved.get(chat); sending; sending = unsaved.get(chat)) {
+    watching.get(chat)?.("saving");
+    let stored: DevNote;
+    try {
+      stored = await saveChatDevNote(chat, sending.text, sending.onScreen);
+    } catch {
+      if (unsaved.has(chat)) watching.get(chat)?.("failed");
+      return;
+    }
+    // Deleted meanwhile: the answer is about a note that is gone.
+    if (!unsaved.has(chat)) return;
+    if (unsaved.get(chat) === sending) unsaved.delete(chat);
+    watching.get(chat)?.("saved", stored);
+  }
+}
+
+// The page going away waits for no answer, so keepalive carries what is left. Should the page
+// live on, a save still under way sends the words again, after its own older ones.
+window.addEventListener("pagehide", () => {
+  for (const [chat, sending] of unsaved) {
+    saveChatDevNote(chat, sending.text, sending.onScreen, { keepalive: true }).then(
+      () => {
+        if (!saving.has(chat) && unsaved.get(chat) === sending) unsaved.delete(chat);
+      },
+      () => {},
+    );
+  }
+});
+
+// A deleted note's words are never saved again.
+window.addEventListener(DEV_NOTE_DELETED, (event) => {
+  unsaved.delete((event as CustomEvent<string>).detail);
+});
+
+/** One chat's dev note: loaded when the chat opens, unless it has unsaved words, then saved
+ * about `SAVE_AFTER_MS` after the last keystroke, at once on `saveNow`, and on the way out. */
+export function useChatDevNote(sessionId: string | null): ChatDevNote | null {
+  const [left] = useState(() => (sessionId === null ? undefined : unsaved.get(sessionId)));
+  const [text, setText] = useState(left?.text ?? "");
+  const [state, setState] = useState<SaveState>("idle");
+  const [stored, setStored] = useState<DevNote | null>(null);
+  const [loading, setLoading] = useState<ChatDevNote["loading"]>(left ? null : "loading");
+  const [choice, setChoice] = useState<boolean | null>(null);
+  const timer = useRef<number | null>(null);
+
+  function stopTimer() {
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    timer.current = null;
+  }
 
   useEffect(() => {
     if (sessionId === null) return;
+    const watch = (now: SaveState, saved?: DevNote) => {
+      setState(now);
+      if (saved) setStored(saved);
+    };
+    // Deleted from the Dev notes list: it leaves the open chat too.
+    const onDeleted = (event: Event) => {
+      if ((event as CustomEvent<string>).detail !== sessionId) return;
+      setStored(null);
+      setText("");
+      setState("idle");
+      setChoice(null);
+    };
+    watching.set(sessionId, watch);
+    window.addEventListener(DEV_NOTE_DELETED, onDeleted);
+    return () => {
+      if (watching.get(sessionId) === watch) watching.delete(sessionId);
+      window.removeEventListener(DEV_NOTE_DELETED, onDeleted);
+      stopTimer();
+      void saveWords(sessionId);
+    };
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (sessionId === null) return;
+    if (left) {
+      void saveWords(sessionId);
+      return;
+    }
     let live = true;
-    listChatDevNotes(sessionId).then(
-      (found) => {
+    getChatDevNote(sessionId).then(
+      (note) => {
         if (!live) return;
-        // A save answered before the load wins over the load's older copy.
-        setNotes((saved) => {
-          const all = new Map(found.map((note) => [spotKey(note), note]));
-          for (const [key, note] of saved) all.set(key, note);
-          return all;
-        });
+        setStored(note);
+        setText(note?.text ?? "");
+        setLoading(null);
       },
-      () => {},
+      () => {
+        if (live) setLoading("failed");
+      },
     );
     return () => {
       live = false;
     };
-  }, [sessionId]);
-
-  // A note deleted from the Dev notes list leaves this chat too, so its box can't show it.
-  useEffect(() => {
-    const onDeleted = (event: Event) => {
-      const id = (event as CustomEvent<number>).detail;
-      setNotes((all) => {
-        const kept = new Map([...all].filter(([, note]) => note.id !== id));
-        return kept.size === all.size ? all : kept;
-      });
-    };
-    window.addEventListener(DEV_NOTE_DELETED, onDeleted);
-    return () => window.removeEventListener(DEV_NOTE_DELETED, onDeleted);
-  }, []);
+  }, [sessionId, left]);
 
   if (sessionId === null) return null;
-  const written = (note: DevNote | undefined) => note !== undefined && note.text.trim() !== "";
   return {
-    get: (spot) => notes.get(spotKey(spot)),
-    has: (spot) => written(notes.get(spotKey(spot))),
-    hasAny: (ad) => [...notes.values()].some((note) => note.ad === ad && written(note)),
-    async save(spot, text, { keepalive = false } = {}) {
-      const saved = await saveDevNote(sessionId, spot, text, { keepalive });
-      setNotes((all) => new Map(all).set(spotKey(spot), saved));
-      return saved;
+    text,
+    state,
+    stored,
+    loading,
+    open: choice ?? text.trim() !== "",
+    setOpen: setChoice,
+    change(next, onScreen) {
+      unsaved.set(sessionId, { text: next, onScreen });
+      setText(next);
+      // Emptied by hand, it stays open.
+      setChoice(true);
+      stopTimer();
+      timer.current = window.setTimeout(() => void saveWords(sessionId), SAVE_AFTER_MS);
+    },
+    saveNow() {
+      stopTimer();
+      void saveWords(sessionId);
     },
   };
 }
@@ -145,117 +239,56 @@ const SAID: Record<SaveState, string> = {
   failed: "Not saved. Check your connection.",
 };
 
-/** The box for one spot's dev note. Typing saves about `SAVE_AFTER_MS` after the last
- * keystroke, at once on blur, and on the way out; saves go one at a time, so an older text
- * can't land after a newer one. Mount it with `key={spotKey(spot)}`. */
-export function DevNoteBox({
-  spot,
-  notes,
-  label,
-}: {
-  spot: DevNoteSpot;
-  notes: ChatDevNotes;
-  /** Says which spot, for the box's name: "Dev note on scene 2". */
-  label: string;
-}) {
-  const stored = notes.get(spot);
-  // A note written on this spot before the ad had a video stays readable once it has one.
-  const before = spot.version === null ? undefined : notes.get({ ...spot, version: null });
-  const [text, setText] = useState(stored?.text ?? "");
-  const [state, setState] = useState<SaveState>("idle");
-  const latest = useRef(text);
-  const saved = useRef(stored?.text ?? "");
-  const typed = useRef(false);
-  const timer = useRef<number | null>(null);
-  const saving = useRef(false);
+/** The caret of a box taken away while typed in, for the one that takes its place at once: the
+ * ad's view is drawn anew when its scenes change or another ad comes up. */
+let caret: { start: number; end: number } | null = null;
 
-  // The chat's notes can arrive after the box shows: their text, unless something was typed.
-  if (!typed.current && stored !== undefined && stored.text !== saved.current) {
-    saved.current = latest.current = stored.text;
-    setText(stored.text);
-  }
+/** What the box and the icon that opens it are called. */
+export const DEV_NOTE_NAME = "Dev note on this chat";
 
-  function stopTimer() {
-    if (timer.current !== null) window.clearTimeout(timer.current);
-    timer.current = null;
-  }
-
-  async function save() {
-    stopTimer();
-    if (saving.current || latest.current === saved.current) return;
-    saving.current = true;
-    const sending = latest.current;
-    setState("saving");
-    try {
-      await notes.save(spot, sending);
-      saved.current = sending;
-      setState("saved");
-    } catch {
-      setState("failed");
-      return;
-    } finally {
-      saving.current = false;
+/** The box for the chat's dev note, under the ad and version on screen. */
+export function DevNoteBox({ note, onScreen }: { note: ChatDevNote; onScreen: AdOnScreen }) {
+  const box = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (element === null) return;
+    if (caret !== null) {
+      element.focus({ preventScroll: true });
+      element.setSelectionRange(caret.start, caret.end);
     }
-    if (latest.current !== saved.current) await save();
-  }
-
-  /** On the way out: no waiting for an answer, so keepalive carries it. */
-  const sendUnsaved = useEffectEvent(() => {
-    stopTimer();
-    if (latest.current === saved.current) return;
-    const sending = latest.current;
-    notes.save(spot, sending, { keepalive: true }).then(
-      () => {
-        saved.current = sending;
-      },
-      () => {},
-    );
-  });
-
-  useEffect(() => {
-    const onPageHide = () => sendUnsaved();
-    window.addEventListener("pagehide", onPageHide);
     return () => {
-      window.removeEventListener("pagehide", onPageHide);
-      sendUnsaved();
+      if (document.activeElement !== element) return;
+      caret = { start: element.selectionStart, end: element.selectionEnd };
+      queueMicrotask(() => {
+        caret = null;
+      });
     };
   }, []);
 
   return (
-    <div className="dev-note" role="group" aria-label={label}>
+    <div className="dev-note" role="group" aria-label={DEV_NOTE_NAME}>
       <div className="dev-note-head">
         <span className="dev-note-label">
           <CodeIcon size={14} /> Dev note
         </span>
         <span className="dev-note-who">Only admins see this.</span>
-        {stored && <CopyLinkButton link={stored.links.page} />}
+        {note.stored && <CopyLinkButton link={note.stored.links.page} />}
       </div>
       <textarea
+        ref={box}
         className="dev-note-box"
-        aria-label={label}
+        aria-label={DEV_NOTE_NAME}
         placeholder="What this ad or scene is testing, or what went wrong"
-        value={text}
+        value={note.text}
+        readOnly={note.loading !== null}
         maxLength={MOST_NOTE_CHARACTERS}
         rows={3}
-        onChange={(event) => {
-          typed.current = true;
-          latest.current = event.target.value;
-          setText(event.target.value);
-          stopTimer();
-          timer.current = window.setTimeout(() => void save(), SAVE_AFTER_MS);
-        }}
-        onBlur={() => void save()}
+        onChange={(event) => note.change(event.target.value, onScreen)}
+        onBlur={note.saveNow}
       />
       <p className="dev-note-state" role="status">
-        {SAID[state]}
+        {note.loading === "failed" ? "Couldn't load the note. Refresh the page." : SAID[note.state]}
       </p>
-      {before && before.text.trim() !== "" && (
-        <div className="dev-note-before">
-          <span>Written before the first video:</span>
-          <p>{before.text}</p>
-          <CopyLinkButton link={before.links.page} />
-        </div>
-      )}
     </div>
   );
 }
@@ -334,20 +367,19 @@ function DevDialog({
   );
 }
 
-/** Where Go to chat lands: the chat, and the spot to open in it. */
-export type ChatSpot = { chat: string; spot: DevNoteSpot };
+/** Where Go to chat lands: the chat, and the ad and version to open in it, when known. */
+export type ChatAd = { chat: string; onScreen: AdOnScreen | null };
 
-/** One note's page: where it is, its words, which code made the video, and the video playing
- * from the scene's start. */
+/** One note's page: its chat, its words, and the video last typed on with the code that made it. */
 export function DevNotePage({
   id,
   onClose,
   onGoToChat,
   onBack,
 }: {
-  id: number;
+  id: string;
   onClose: () => void;
-  onGoToChat: (to: ChatSpot) => void;
+  onGoToChat: (to: ChatAd) => void;
   /** Back to the list, when the page was opened from it. */
   onBack?: () => void;
 }) {
@@ -389,7 +421,8 @@ export function DevNotePage({
       {note && (
         <>
           <p className="dev-note-where">
-            <strong>{sessionTitle(note.chat, { staff: true })}</strong> · {spotLine(note)}
+            <strong>{sessionTitle(note.chat, { staff: true })}</strong>
+            {typedOn(note)}
             <span> · on {note.machine}</span>
           </p>
           {note.stamp && <p className="dev-note-stamp">{madeOnLine(note.stamp)}</p>}
@@ -401,26 +434,24 @@ export function DevNotePage({
               controls
               playsInline
               preload="metadata"
-              aria-label={note.links.video ? "The ad's video" : "The scene's newest clip"}
+              aria-label={note.links.video ? "The ad's video" : "The ad's newest clip"}
             />
           ) : (
-            <p className="dev-note-none">This ad has no video yet.</p>
+            note.ad !== null && <p className="dev-note-none">This ad has no video yet.</p>
           )}
           <div className="dev-note-actions">
-            {note.chat.id && (
-              <button
-                type="button"
-                className="text-button primary tap-area"
-                onClick={() =>
-                  onGoToChat({
-                    chat: note.chat.id as string,
-                    spot: { ad: note.ad, version: note.version, scene: note.scene },
-                  })
-                }
-              >
-                Go to chat
-              </button>
-            )}
+            <button
+              type="button"
+              className="text-button primary tap-area"
+              onClick={() =>
+                onGoToChat({
+                  chat: note.chat.id,
+                  onScreen: note.ad === null ? null : { ad: note.ad, version: note.version },
+                })
+              }
+            >
+              Go to chat
+            </button>
             <CopyLinkButton link={note.links.page} />
           </div>
         </>
@@ -429,21 +460,18 @@ export function DevNotePage({
   );
 }
 
-type Filter = "all" | "whole" | "scenes";
-
-/** Every dev note with words on this machine, newest first, filtered by kind. */
+/** Every chat's dev note with words on this machine, newest first. */
 export function DevNotesList({
   onClose,
   onOpen,
 }: {
   onClose: () => void;
-  onOpen: (id: number) => void;
+  onOpen: (id: string) => void;
 }) {
   const [notes, setNotes] = useState<DevNote[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<Filter>("all");
   /** The note whose Delete was pressed, waiting for the second press. */
-  const [removing, setRemoving] = useState<number | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
   const [sendingRemoval, setSendingRemoval] = useState(false);
   const [removalProblem, setRemovalProblem] = useState(false);
   useEffect(() => {
@@ -461,10 +489,12 @@ export function DevNotesList({
     };
   }, []);
 
-  async function remove(id: number) {
+  async function remove(id: string) {
     setSendingRemoval(true);
     setRemovalProblem(false);
     try {
+      // A save on its way could land after the delete and make the note again.
+      await saving.get(id);
       await deleteDevNote(id);
       setNotes((all) => (all ?? []).filter((note) => note.id !== id));
       setRemoving(null);
@@ -475,42 +505,21 @@ export function DevNotesList({
     }
   }
 
-  const shown = (notes ?? []).filter((note) =>
-    filter === "all" ? true : filter === "whole" ? note.scene === null : note.scene !== null,
-  );
-  const choices: [Filter, string][] = [
-    ["all", "All"],
-    ["whole", "Whole ad"],
-    ["scenes", "Scenes"],
-  ];
   return (
     <DevDialog label="Dev notes" className="dev-notes-list" onClose={onClose}>
-      <div className="activity-filter" role="group" aria-label="Show">
-        {choices.map(([value, words]) => (
-          <button
-            key={value}
-            type="button"
-            className="activity-filter-choice tap-area"
-            aria-pressed={filter === value}
-            onClick={() => setFilter(value)}
-          >
-            {words}
-          </button>
-        ))}
-      </div>
       {error && (
         <p className="dev-note-problem" role="alert">
           {error}
         </p>
       )}
-      {notes && shown.length === 0 && <p className="dev-note-none">No dev notes yet.</p>}
+      {notes?.length === 0 && <p className="dev-note-none">No dev notes yet.</p>}
       <ul className="dev-notes-rows">
-        {shown.map((note) => (
+        {notes?.map((note) => (
           <li key={note.id}>
             <button
               type="button"
               className="dev-notes-row"
-              aria-label={`Open the note on ${sessionTitle(note.chat, { staff: true })}, ${spotLine(note, { short: true })}`}
+              aria-label={`Open the note on ${sessionTitle(note.chat, { staff: true })}${typedOn(note, { short: true })}`}
               onClick={() => onOpen(note.id)}
             >
               {note.links.picture ? <img src={note.links.picture} alt="" loading="lazy" /> : <i />}
@@ -520,7 +529,8 @@ export function DevNotesList({
                     month: "short",
                     day: "numeric",
                   })}{" "}
-                  · {sessionTitle(note.chat, { staff: true })} · {spotLine(note, { short: true })}
+                  · {sessionTitle(note.chat, { staff: true })}
+                  {typedOn(note, { short: true })}
                 </span>
                 <span className="dev-notes-row-text">{note.text.split("\n")[0]}</span>
               </span>
@@ -529,7 +539,7 @@ export function DevNotesList({
             <button
               type="button"
               className="dev-note-copy dev-note-delete tap-area"
-              aria-label={`Delete the note on ${sessionTitle(note.chat, { staff: true })}, ${spotLine(note, { short: true })}`}
+              aria-label={`Delete the note on ${sessionTitle(note.chat, { staff: true })}${typedOn(note, { short: true })}`}
               disabled={removing === note.id || sendingRemoval}
               onClick={() => {
                 setRemoving(note.id);
