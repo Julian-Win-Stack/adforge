@@ -30,6 +30,7 @@ import {
   type PickRow,
   type ShopChat,
   type ShopNote,
+  type ToSendList,
   type ToSendRow,
   type WrongLink,
 } from "./outreachApi";
@@ -41,6 +42,7 @@ import { OpenThread } from "./ShopThread";
 /** How often the page asks for its rows: often while AdForge writes or sends one. */
 const REFRESH_MS = 10_000;
 const REFRESH_BUSY_MS = 2_000;
+const GIVES_UP_AFTER_MS = 30_000;
 /** A longer message from a shop is cut here until "Show all" is pressed. */
 const SAID_SHOWN = 280;
 
@@ -105,34 +107,55 @@ export function ToSendDialog({
     return () => before?.focus();
   }, []);
 
-  // Only the newest question's answer is shown: an older one may come later and still hold a
-  // row that was just sent.
-  const newest = useRef(0);
-  const load = useCallback(() => {
-    const mine = ++newest.current;
-    return listToSend()
-      .then((found) => {
-        if (mine !== newest.current) return;
+  const [list] = useState(() =>
+    oneAtATime(
+      (found) => {
         setRows(found.rows);
         setWrongLinks(found.wrongLinks);
         setError(null);
-      })
-      .catch((e: unknown) => {
-        if (mine === newest.current) setError(inWords(e, "Couldn't load To send."));
-      });
-  }, []);
+      },
+      (e) => setError(inWords(e, "Couldn't load To send.")),
+    ),
+  );
+  const load = list.ask;
 
   const busy = rows?.some((row) => "writing" in row && (row.writing || row.sending)) ?? false;
   useEffect(() => {
-    void load();
-    return () => {
-      newest.current += 1;
-    };
-  }, [load]);
+    list.open();
+    void list.ask();
+    return list.close;
+  }, [list]);
   useEffect(() => {
-    const asking = window.setInterval(() => void load(), busy ? REFRESH_BUSY_MS : REFRESH_MS);
-    return () => window.clearInterval(asking);
-  }, [load, busy]);
+    const asked = window.setInterval(list.askIfIdle, busy ? REFRESH_BUSY_MS : REFRESH_MS);
+    return () => window.clearInterval(asked);
+  }, [list, busy]);
+
+  /** His words show the moment they are saved; the list's next answer confirms them. */
+  const saved = useCallback((id: string, text: string) => {
+    setRows(
+      (now) =>
+        now?.map((row) =>
+          row.id === id && "writing" in row
+            ? {
+                ...row,
+                text,
+                edited: true,
+                basis: undefined,
+                may_edit: true,
+                writing: false,
+                problem: "",
+                old_words: [],
+              }
+            : row,
+        ) ?? null,
+    );
+  }, []);
+
+  // How many drafts AdForge is writing, and the most it was since they began.
+  const beingWritten = rows?.filter((row) => "writing" in row && row.writing).length ?? 0;
+  const [mostWritten, setMostWritten] = useState(0);
+  const most = beingWritten ? Math.max(mostWritten, beingWritten) : 0;
+  if (most !== mostWritten) setMostWritten(most);
 
   // A row's button did its work: the row is up to date, and the focus stays in the dialog
   // when the button went with it.
@@ -225,6 +248,11 @@ export function ToSendDialog({
               }}
             />
           )}
+          {beingWritten > 0 && (
+            <p className="to-send-said" role="status">
+              {writingWords(most, beingWritten)}
+            </p>
+          )}
           {rows === null && !error && (
             <p className="to-send-empty" role="status">
               Getting your drafts...
@@ -266,6 +294,7 @@ export function ToSendDialog({
                     onActed={acted}
                     onSkipped={setSkipped}
                     onEditing={editingRow}
+                    onSaved={saved}
                     onSent={onSent}
                     onOpenChat={openChat}
                     onUseForEvery={(text) => leaveFor(() => onUseForEvery(row.kind, text))}
@@ -319,6 +348,66 @@ function WrongLinkLine({ wrong, onActed }: { wrong: WrongLink; onActed: () => Pr
   );
 }
 
+/** Asks for the list one question at a time, and shows every answer: a list that answers slower
+ * than the page asks must never leave the page on old rows (it froze that way on Dec 30 2026,
+ * when only the newest question's answer was shown). Only an answer that a press overtook is
+ * dropped, as it may still hold a row that was just sent; one more question follows it. */
+function oneAtATime(show: (found: ToSendList) => void, failed: (error: unknown) => void) {
+  let underWay: { done: Promise<void>; dropped: boolean } | null = null;
+  let following: Promise<void> | null = null;
+  let closed = false;
+
+  /** The list as it is after this moment: for a press, and for opening the page. */
+  function ask(): Promise<void> {
+    if (underWay) {
+      underWay.dropped = true;
+      following ??= underWay.done.then(() => {
+        following = null;
+        return ask();
+      });
+      return following;
+    }
+    const mine = { done: Promise.resolve(), dropped: false };
+    // One whose answer never comes, as when the connection dropped, holds up nothing for long.
+    const stop = new AbortController();
+    const tooLong = window.setTimeout(() => stop.abort(), GIVES_UP_AFTER_MS);
+    mine.done = listToSend(stop.signal)
+      .then((found) => {
+        if (!mine.dropped && !closed) show(found);
+      })
+      .catch((e: unknown) => {
+        if (!mine.dropped && !closed) failed(e);
+      })
+      .finally(() => {
+        window.clearTimeout(tooLong);
+        underWay = null;
+      });
+    underWay = mine;
+    return mine.done;
+  }
+
+  return {
+    ask,
+    /** The page's own asking, every few seconds: an answer on its way comes first. */
+    askIfIdle: () => {
+      if (!underWay) void ask();
+    },
+    open: () => {
+      closed = false;
+    },
+    close: () => {
+      closed = true;
+    },
+  };
+}
+
+/** "Writing 22 drafts, 9 done. This page updates by itself." */
+function writingWords(most: number, left: number): string {
+  const drafts = most === 1 ? "1 draft" : `${most} drafts`;
+  const done = most > left ? `, ${most - left} done` : "";
+  return `Writing ${drafts}${done}. This page updates by itself.`;
+}
+
 function inWords(error: unknown, otherwise: string): string {
   return error instanceof ApiError ? error.message : otherwise;
 }
@@ -365,12 +454,18 @@ function SkippedLine({ skipped, onUndone }: { skipped: Skipped; onUndone: () => 
   );
 }
 
+/** The words as the server keeps them (outreach/drafts.py:edit). */
+function asSaved(words: string): string {
+  return words.replace(/\r\n/g, "\n").replace(/\0/g, "").trim();
+}
+
 /** One press at a time on a row, and why the last one didn't work. */
 function usePress(onActed: () => Promise<void>) {
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const pressing = useRef(false);
-  async function press(name: string, work: () => Promise<void>): Promise<boolean> {
+  /** `free`: the row can be pressed again before the whole list came again. */
+  async function press(name: string, work: () => Promise<void>, free = false): Promise<boolean> {
     if (pressing.current) return false;
     pressing.current = true;
     setBusy(name);
@@ -382,7 +477,8 @@ function usePress(onActed: () => Promise<void>) {
       worked = false;
       setFailed(inWords(e, "That didn't work. Try again."));
     }
-    await onActed();
+    const listed = onActed();
+    if (!free) await listed;
     pressing.current = false;
     setBusy(null);
     return worked;
@@ -493,6 +589,7 @@ function DraftToSend({
   onActed,
   onSkipped,
   onEditing,
+  onSaved,
   onSent,
   onOpenChat,
   onUseForEvery,
@@ -501,6 +598,8 @@ function DraftToSend({
   onActed: () => Promise<void>;
   onSkipped: (skipped: Skipped) => void;
   onEditing: (id: string, on: boolean) => void;
+  /** His words for this row are saved. */
+  onSaved: (id: string, text: string) => void;
   onSent: () => void;
   onOpenChat: (sessionId: string) => void;
   onUseForEvery: (text: string) => void;
@@ -509,7 +608,10 @@ function DraftToSend({
   /** The words while they are changed, or null. */
   const [words, setWords] = useState<string | null>(null);
   /** The draft they started from: the row can change under them. */
-  const [from, setFrom] = useState({ text: "", problem: "" });
+  const [from, setFrom] = useState<{ text: string; problem: string; basis?: string }>({
+    text: "",
+    problem: "",
+  });
   const box = useRef<HTMLTextAreaElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
 
@@ -539,7 +641,13 @@ function DraftToSend({
 
   async function save() {
     if (words === null) return;
-    if (await press("save", () => saveDraft(row.draft, words, from))) stopEditing();
+    // The row shows his words as soon as they are saved, not once the whole list came again.
+    const work = async () => {
+      await saveDraft(row.draft, words, from);
+      onSaved(row.id, asSaved(words));
+      stopEditing();
+    };
+    await press("save", work, true);
   }
 
   async function send() {
@@ -607,9 +715,10 @@ function DraftToSend({
         ref={editButton}
         type="button"
         className="text-button outlined tap-area"
-        disabled={sending || row.writing}
+        // Also while it waits to be written again: his words win. Not before it has any.
+        disabled={busy !== null || sending || (row.writing && !row.text) || row.may_edit === false}
         onClick={() => {
-          setFrom({ text: row.text, problem: row.problem });
+          setFrom({ text: row.text, problem: row.problem, basis: row.basis });
           setWords(row.text);
         }}
       >

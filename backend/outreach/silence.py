@@ -10,14 +10,14 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from django.contrib.auth.models import User
-from django.db.models import Exists, F, Max, Min, OuterRef, Q, QuerySet, Subquery
+from django.db.models import Exists, F, Max, OuterRef, Q, QuerySet, Subquery
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from accounts.models import Card
 from activity import staff_looks, timeline
-from activity.models import Row, SharedAnswer
-from chat.models import SharedVideo
+from activity.models import Row
+from chat.models import Session, SharedVideo
 
 from . import chats, letters
 from .models import (
@@ -31,6 +31,7 @@ from .models import (
 )
 from .newest_words import newest_words
 from .shop_names import shop_domain
+from .shop_records import ShopRecords, real_plays
 
 FOLLOWS_UP_AFTER = timedelta(days=3)
 # The follow-up that goes by itself (Julian, Dec 30 2026): so long after the shop first watched,
@@ -96,13 +97,14 @@ def unanswered_video(
     thread: OutreachThread,
     silent_for: timedelta = FOLLOWS_UP_AFTER,
     of_shop: QuerySet[OutreachThread] | None = None,
+    records: ShopRecords | None = None,
 ) -> OutreachMessage | None:
     """Julian's email with the video, when the shop has been silent about it for so long and
     never got a follow-up. Anything he wrote after it was his follow-up, the same link again
     too. `of_shop` are the shop's threads, when more than those at the same address."""
-    shops = same_shop(thread) if of_shop is None else of_shop
-    emails = OutreachMessage.objects.filter(thread__in=shops).exclude(pile=Pile.MACHINE)
-    video = emails.order_by("at", "pk").last()
+    records = records or ShopRecords([thread], of_shop)
+    emails = [email for email in records.emails(thread) if email.pile != Pile.MACHINE]
+    video = emails[-1] if emails else None
     if (
         video is None
         or video.thread_id != thread.pk
@@ -111,20 +113,17 @@ def unanswered_video(
     ):
         return None
     earlier = [
-        newest_words(text)
-        for text in emails.filter(sender=Sender.JULIAN)
-        .exclude(pk=video.pk)
-        .values_list("text", flat=True)
+        newest_words(email.text)
+        for email in emails
+        if email.sender == Sender.JULIAN and email.pk != video.pk
     ]
     if not _videos_in([newest_words(video.text)]) - _videos_in(earlier):
         return None
-    if Draft.objects.filter(thread__in=shops, kind=Kind.FOLLOW_UP).exclude(state=State.WAITING):
+    if any(draft.kind == Kind.FOLLOW_UP for draft in records.done_drafts(thread)):
         return None
     # An answer under an earlier video is one too: the shop said what it thinks.
-    answered = SharedAnswer.objects.filter(
-        shared_video__in=chats.links_in([newest_words(video.text), *earlier])
-    ).exclude(viewer__in=staff_looks.staff_viewers())
-    return None if answered.exists() else video
+    videos = records.videos_in([newest_words(video.text), *earlier])
+    return None if records.is_answered(videos) else video
 
 
 def quiet_for(draft: Draft) -> timedelta:
@@ -285,18 +284,12 @@ class Watched:
 
 
 def _plays(links: Iterable[SharedVideo]) -> list[Row]:
-    """The real plays of these videos: ones that moved, and not staff's."""
-    viewers = staff_looks.staff_viewers()
-    return [
-        row
-        for row in Row.objects.filter(shared_video__in=links, kind=Row.Kind.SHARED_PLAY)
-        if staff_looks.counts(row, viewers) and timeline.moved(row.details)
-    ]
+    return real_plays(links, staff_looks.staff_viewers())
 
 
-def watched(video: OutreachMessage) -> Watched:
-    links = list(_links(video))
-    plays = _plays(links)
+def watched(video: OutreachMessage, records: ShopRecords | None = None) -> Watched:
+    links = records.videos_in([newest_words(video.text)]) if records else list(_links(video))
+    plays = records.plays(links) if records else _plays(links)
     furthest = max(plays, key=lambda row: row.details.get("furthest") or 0.0, default=None)
     return Watched(
         videos=len(links),
@@ -321,9 +314,9 @@ def moment(when: datetime, *, year: bool = False) -> str:
     return f"{date}, {local:%-I:%M %p}"
 
 
-def watched_words(video: OutreachMessage) -> str:
+def watched_words(video: OutreachMessage, records: ShopRecords | None = None) -> str:
     """ "Watched the video Dec 19, to the end." """
-    seen = watched(video)
+    seen = watched(video, records)
     if not seen.known:
         return f"You sent the video {day(video.at)}."
     what = "the video" if seen.videos == 1 else "the videos"
@@ -373,7 +366,7 @@ def wrong_with(text: str, video: OutreachMessage) -> str:
 # --- How long the shop has waited ---
 
 
-def waits_since(draft: Draft) -> datetime | None:
+def waits_since(draft: Draft, records: ShopRecords | None = None) -> datetime | None:
     """Since when the shop waits for this email: its first one after Julian's last. For a video,
     also its first clear yes after the last video he sent, as an email without the video (the
     automatic reply, a short note) is not what it waits for. An email Julian skipped, or that is
@@ -382,27 +375,41 @@ def waits_since(draft: Draft) -> datetime | None:
     then skipped says nothing of the shop's own."""
     if draft.kind == Kind.FOLLOW_UP:
         return None
-    of_shop = same_shop(draft.thread) if draft.kind == Kind.VIDEO_READY else [draft.thread]
-    skipped = Draft.objects.filter(thread__in=of_shop, state=State.SKIPPED)
-    answers = skipped.exclude(kind=Kind.ASKED_FOR)
-    answers_done = dict(answers.values_list("thread").annotate(Max("last_message__at")))
-    no_video = skipped.filter(kind__in=_NO_VIDEO)
-    videos_done = no_video.aggregate(at=Max("last_message__at"))["at"]
-    own_ad = ShopLink.objects.filter(thread__in=of_shop).aggregate(at=Max("started_at"))["at"]
+    records = records or ShopRecords([draft.thread])
+
+    def counts(thread_id: int | None) -> bool:
+        return draft.kind == Kind.VIDEO_READY or thread_id == draft.thread_id
+
+    answers_done: dict[int, datetime | None] = {}
+    videos_done: datetime | None = None
+    for done in records.done_drafts(draft.thread):
+        if done.state != State.SKIPPED or not counts(done.thread_id):
+            continue
+        if done.kind != Kind.ASKED_FOR:
+            answers_done[done.thread_id] = _last(answers_done.get(done.thread_id), done.last_at)
+        if done.kind in _NO_VIDEO:
+            videos_done = _last(videos_done, done.last_at)
+    links = records.links(draft.thread)
+    own_ad = _last(*(link.started_at for link in links if counts(link.thread_id)))
+    emails = [email for email in records.emails(draft.thread) if counts(email.thread_id)]
     unanswered: datetime | None = None
     said_yes: datetime | None = None
-    for email in OutreachMessage.objects.filter(thread__in=of_shop).order_by("at", "pk"):
+    for email in emails:
         if email.sender == Sender.JULIAN:
             unanswered = None
             if _videos_in([newest_words(email.text)]):
                 said_yes = None
-        elif email.pile != Pile.MACHINE and not letters.is_only_a_letter(email):
+        elif email.pile != Pile.MACHINE and not letters.is_only_a_letter(email, emails):
             if not _by(email.at, answers_done.get(email.thread_id)):
                 unanswered = unanswered or email.at
             if email.pile == Pile.YES and not _by(email.at, videos_done, own_ad):
                 said_yes = said_yes or email.at
     waits = [unanswered, said_yes if draft.kind == Kind.VIDEO_READY else None]
     return min((at for at in waits if at is not None), default=None)
+
+
+def _last(*moments: datetime | None) -> datetime | None:
+    return max((moment for moment in moments if moment is not None), default=None)
 
 
 def _by(at: datetime, *moments: datetime | None) -> bool:
@@ -478,21 +485,31 @@ def _maybe_owed() -> QuerySet[OutreachThread, int]:
     )
 
 
-def said_yes_at(thread: OutreachThread) -> datetime | None:
+def said_yes_at(thread: OutreachThread, records: ShopRecords | None = None) -> datetime | None:
     """When the shop said yes: its newest clear yes, or the one the automatic reply answered."""
-    said = thread.messages.filter(pile=Pile.YES)
-    if thread.auto_replied_at is not None:
-        said = said.filter(at__lte=thread.auto_replied_at)
-    yes = said.aggregate(at=Max("at"))["at"]
-    return yes or thread.auto_replied_at
+    replied = thread.auto_replied_at
+    yes = _last(
+        *(
+            email.at
+            for email in (records or ShopRecords([thread])).emails(thread)
+            if email.thread_id == thread.pk
+            and email.pile == Pile.YES
+            and (replied is None or email.at <= replied)
+        )
+    )
+    return yes or replied
 
 
-def first_yes_at(threads: QuerySet[OutreachThread]) -> datetime | None:
-    """The first clear yes in these threads: a later one doesn't make what was done since the
-    first undone."""
-    yes = OutreachMessage.objects.filter(thread__in=threads, pile=Pile.YES)
-    first: datetime | None = yes.aggregate(at=Min("at"))["at"]
-    return first or threads.aggregate(at=Min("auto_replied_at"))["at"]
+def ad_begun(draft: Draft, records: ShopRecords) -> Session | None:
+    """The chat this shop's ad was started in, for a draft that asks for its video: the newest
+    that staff picked the shop for since its first clear yes (a later one doesn't make what was
+    done since the first undone), or since its product was not found."""
+    since: datetime | None = draft.made_at
+    if draft.kind != Kind.NO_PAGE:
+        yes = (email.at for email in records.emails(draft.thread) if email.pile == Pile.YES)
+        since = min(yes, default=None) or records.first_automatic_reply_at(draft.thread)
+    picked = records.picked_chats(draft.thread)
+    return next((one for one in picked if since and one.created_at >= since), None)
 
 
 def is_owed(thread: OutreachThread, known: chats.Shops) -> bool:
@@ -521,14 +538,14 @@ def is_owed(thread: OutreachThread, known: chats.Shops) -> bool:
     )
 
 
-def owed_words(thread: OutreachThread) -> tuple[str, str]:
+def owed_words(thread: OutreachThread, records: ShopRecords | None = None) -> tuple[str, str]:
     """What the row says, and the end of it that stands out."""
-    yes = said_yes_at(thread)
+    records = records or ShopRecords([thread])
+    yes = said_yes_at(thread, records)
     said = f"Said yes {_ago(yes)}" if yes else "Said yes"
     if thread.auto_replied_at is None:
         return f"{said}.", "No video was sent."
-    link = ShopLink.objects.filter(thread=thread).first()
-    if link is not None and link.opened_at is not None:
+    if any(link.thread_id == thread.pk and link.opened_at for link in records.links(thread)):
         return f"{said}, got the automatic reply,", "opened its link but made no ad."
     return f"{said}, got the automatic reply,", "hasn't used its link."
 

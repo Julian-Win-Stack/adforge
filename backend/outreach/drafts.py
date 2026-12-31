@@ -7,6 +7,7 @@ everything every half minute and right after a change, and makes the drafts what
 now. So a chat that was ready before this was built, or before its mailbox was connected, gets
 its draft the same way as one marked just now."""
 
+import json
 import logging
 import re
 from collections.abc import Iterable
@@ -531,27 +532,69 @@ def _waiting_email(draft_id: int) -> Draft:
     return draft
 
 
-def edit(draft_id: int, text: str, *, shown: str, problem: str = "") -> None:
+def edit(
+    draft_id: int, text: str, *, shown: str, problem: str = "", basis: str | None = None
+) -> None:
     """Julian's own words: they go as he wrote them, links and all, but another shop's start link
-    keeps the email here (link_owners.problems). `shown` and `problem` are the text he started
-    from and the line under it: a draft that changed since is not written over, or an ad finished
-    meanwhile would never go."""
+    keeps the email here (link_owners.problems). `shown`, `problem` and `basis` are the text he
+    started from, the line under it and what it was written for (`basis_of`). A draft that is now
+    for something else is not written over, or an ad finished meanwhile would never go. One that
+    was only put in other words since, or waits to be, is his from now on (Julian, Dec 30 2026:
+    his own words always win). Without `basis`, any other text counts as something else."""
     text = text.replace("\r\n", "\n").replace("\x00", "").strip()
     if not text:
         raise Refused("The email is empty.")
     with transaction.atomic():
         draft = _waiting_email(draft_id)
-        if draft.write_due_since or draft.text != shown or draft.problem not in ("", problem):
+        if basis is None:
+            changed = draft.text != shown or draft.problem not in ("", problem)
+        else:
+            to_look_at = draft.problem in (ADS_CHANGED, WROTE_SINCE) and draft.problem != problem
+            changed = basis != basis_of(draft) or to_look_at
+        if changed and draft.edited_at and draft.text == text and not draft.problem:
+            return  # Saved by a press whose answer never reached the page.
+        if changed or not may_edit(draft, newest_message(draft.thread)):
             raise Refused(
                 "This draft changed while you were editing, so yours is not saved. "
                 "Copy your words, then press Cancel to see the new one."
             )
+        # What a model is writing for it this moment is dropped (draft_writing.write).
+        draft.write_due_since, draft.changes_text = None, False
         draft.text = text
         draft.edited_at = draft.written_at = timezone.now()
         _clear_problems(draft)
         draft.last_message = newest_message(draft.thread)
         draft.written_late = silence.is_late(draft)
         draft.save()
+
+
+def may_edit(draft: Draft, newest: OutreachMessage | None) -> bool:
+    """Whether Julian's own words can take this draft's place now. `newest` is the thread's
+    newest email. Not while it waits to be written because it was never written, its ads changed
+    (their links are not made yet) or its thread moved on. Waiting for other words alone, as
+    after his rules changed, a note, Write again or the hours passing, is no reason."""
+    return draft.write_due_since is None or bool(
+        draft.text
+        and all(video["link"] for video in draft.videos)
+        and draft.last_message == newest
+        and _answers_its_message(draft)
+    )
+
+
+def _answers_its_message(draft: Draft) -> bool:
+    """Whether its words came after the email it is marked as answering. A Skip marks a newer
+    one, with the words from before it."""
+    answered = draft.last_message
+    return answered is None or (draft.written_at is not None and draft.written_at >= answered.at)
+
+
+def basis_of(draft: Draft) -> str:
+    """What this draft's words are for: its videos with their links, the email it answers, and
+    Julian's last change. The page gives it back with his words. A video has no link until the
+    words with it are written, so words from before a new video never pass for the ones after."""
+    videos = [[video["file"], video["link"]] for video in draft.videos]
+    answers = [draft.last_message_id, _answers_its_message(draft)]
+    return json.dumps([videos, answers, str(draft.edited_at or "")])
 
 
 def skip(draft_id: int) -> None:

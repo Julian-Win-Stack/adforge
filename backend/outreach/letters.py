@@ -2,6 +2,7 @@
 its email, shown on the shop's Activity row and emailed to staff at once."""
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import timedelta
 
@@ -58,14 +59,17 @@ def answers(text: str) -> dict[str, str]:
     return found if len(found) > 1 else {}
 
 
-def read(message: OutreachMessage) -> Letter | None:
+def read(message: OutreachMessage, known: Iterable[OutreachMessage] | None = None) -> Letter | None:
     """The letter this email from a shop answers with, if Julian's last email before it offered
-    one."""
-    asked = (
-        message.thread.messages.filter(sender=OutreachMessage.Sender.JULIAN, at__lt=message.at)
-        .order_by("at", "pk")
-        .last()
-    )
+    one. `known` are the emails of its thread, oldest first, when they are read already; others
+    among them don't count."""
+    if known is None:
+        known = OutreachMessage.objects.filter(thread=message.thread_id).order_by("at", "pk")
+    asked = None
+    for email in known:
+        is_julians = email.sender == OutreachMessage.Sender.JULIAN
+        if is_julians and email.thread_id == message.thread_id and email.at < message.at:
+            asked = email
     offered = answers(asked.text) if asked else {}
     lines = [line.strip() for line in newest_words(message.text).split("\n") if line.strip()]
     if offered and lines:
@@ -110,9 +114,11 @@ def keep(message: OutreachMessage) -> Letter | None:
     return found
 
 
-def is_only_a_letter(message: OutreachMessage) -> bool:
+def is_only_a_letter(
+    message: OutreachMessage, known: Iterable[OutreachMessage] | None = None
+) -> bool:
     """Whether the shop answered with a letter and nothing else but its signature."""
-    found = read(message) if message.letter else None
+    found = read(message, known) if message.letter else None
     return found is not None and found.only_signed
 
 
