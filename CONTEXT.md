@@ -19,7 +19,7 @@ Words that mean something special in this app, or are easily mixed up. How thing
 - **Founder video**: Julian's own video beside the founder note, chosen on the Offer page. Not an ad.
 - **Offer look**: one person seeing one offer box in one page load, with how much of the founder video they played.
 - **Pay link**: our public `/pay` page, not Stripe's Payment Links.
-- **Month**: 30 days of founding-offer ads, not a calendar month. Free ones run back to back from the card being saved until launch; then one paid month. A shop reads it as unlimited ads; its number is a silent limit only staff see.
+- **Month**: 30 days of founding-offer ads, not a calendar month. Free ones run back to back from the card being saved until it is charged; then one paid month. A shop reads it as unlimited ads; its number is a silent limit only staff see.
 - **Launch day**: when Julian presses Charge the cards. Never shown to shops.
 
 ### The conversation

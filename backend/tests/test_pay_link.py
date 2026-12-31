@@ -480,7 +480,7 @@ def test_staff_charge_one_waiting_card(stripe: FakeStripeWithPay, staff: User) -
     _add_card_for(stripe, "later@shop.test")
 
     answer = signed_in_client(staff).post(
-        "/api/auth/people/waiting/charge/", {"email": NEW}, format="json"
+        "/api/auth/people/waiting/charge/", {"email": NEW, "price": 20}, format="json"
     )
 
     states = {

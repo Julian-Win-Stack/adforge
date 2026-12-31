@@ -3,6 +3,7 @@ I write to shops": nothing is charged for at least 14 days, he emails before any
 shop removes its card itself (ADR 0073)."""
 
 import importlib
+import re
 from argparse import ArgumentParser
 from typing import Any
 
@@ -15,7 +16,7 @@ from accounts.models import OfferSettings
 from outreach import drafts, tasks, writing
 from outreach.models import WritingRules
 
-reworded = importlib.import_module("outreach.migrations.0023_fourteen_days_words").reworded
+migration = importlib.import_module("outreach.migrations.0023_fourteen_days_words")
 
 # What the box said before, without its headline: only these words are replaced, so what Julian
 # wrote since stays.
@@ -68,12 +69,24 @@ TERMS = {
     ),
 }
 
-# The boxes whose emails tell a shop about adding a card.
-_TOLD = (
-    WritingRules.Kind.VIDEO_READY,
-    WritingRules.Kind.UNCLEAR_REPLY,
-    WritingRules.Kind.ASKED_FOR,
-)
+# The boxes whose emails tell a shop about adding a card, with the text each starts with.
+_TOLD = {
+    WritingRules.Kind.VIDEO_READY: writing.VIDEO_READY,
+    WritingRules.Kind.UNCLEAR_REPLY: writing.UNCLEAR_REPLY,
+    WritingRules.Kind.ASKED_FOR: writing.ASKED_FOR,
+}
+# Words that say the card is charged at launch.
+_AT_LAUNCH = re.compile(r"charged?[^.\n]*\blaunch", re.IGNORECASE)
+
+
+def _still_old(kind: str, text: str) -> bool:
+    """Whether a box's emails may still tell the old charge: it says launch day, or lacks one of
+    the new sentences its starting text has."""
+    starting = _TOLD.get(WritingRules.Kind(kind))
+    if starting is None:
+        return False
+    expected = [new for new in migration.NEW_WORDS.values() if new in starting]
+    return bool(_AT_LAUNCH.search(text)) or any(new not in text for new in expected)
 
 
 def _starting(field: str) -> str:
@@ -148,16 +161,17 @@ class Command(BaseCommand):
                     self._show(label, now, new)
             boxes: dict[str, str] = {}
             for box in WritingRules.objects.select_for_update().order_by("kind"):
-                new = reworded(box.text)
+                new = migration.reworded(box.text)
                 if new != box.text:
                     boxes[box.kind] = new
                     self._show(box.get_kind_display(), box.text, new)
-                elif "14 days" not in new and box.kind in _TOLD:
+                if _still_old(box.kind, new):
                     left_alone.append(box.get_kind_display())
             if left_alone:
                 self.stdout.write(
-                    "Left alone, since the words there are others. Change them by hand on Offer"
-                    " wording or How I write to shops: " + ", ".join(left_alone)
+                    "Left alone, whole or in part, since the words there are others."
+                    " Change them by hand on Offer wording or How I write to shops: "
+                    + ", ".join(left_alone)
                 )
             if not changed and not boxes:
                 self.stdout.write("Nothing to change.")

@@ -104,6 +104,9 @@ class FakeStripe:
             raise payments.StripeFailed("Stripe is down")
         self.removed.append(payment_method_id)
 
+    def paid_charge(self, *, customer_id: str, card_ref: str) -> payments.PaidCharge | None:
+        return None
+
     def finished_page(self, payload: bytes, signature: str) -> str | None:
         if signature != "good":
             raise payments.BadSignature
@@ -113,7 +116,7 @@ class FakeStripe:
 @pytest.fixture
 def stripe(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeStripe]:
     fake = FakeStripe()
-    for name in ("open_card_page", "saved_card", "remove_card", "finished_page"):
+    for name in ("open_card_page", "saved_card", "remove_card", "finished_page", "paid_charge"):
         monkeypatch.setattr(payments, name, getattr(fake, name))
     yield fake
 

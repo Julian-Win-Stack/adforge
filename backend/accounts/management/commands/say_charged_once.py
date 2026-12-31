@@ -128,6 +128,8 @@ def with_new_paragraphs(terms: str) -> str:
     charge. Refused when only some still do, since the charge would go by two names."""
     starting = founding_offer.STARTING_TERMS.read_text()
     kept = [n for n in PARAGRAPHS if _paragraph(terms, n)[0] == _paragraph(starting, n)[0]]
+    if not kept and "Remove my card" in _paragraph(terms, "5.5")[0]:
+        raise NotFound("Terms: say_fourteen_days has put newer words there.")
     if not kept:
         for number, text in PARAGRAPHS.items():
             terms = _put(terms, _paragraph(terms, number), text)

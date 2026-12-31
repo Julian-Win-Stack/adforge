@@ -122,7 +122,7 @@ docker compose -f deploy/compose.yml exec -T backend python manage.py say_unlimi
 docker compose -f deploy/compose.yml exec -T backend python manage.py say_fourteen_days   # nothing charged for at least 14 days, Remove my card; also in "How I write to shops"
 ```
 
-`say_unlimited` and `say_fourteen_days` leave a text staff reworded as it is and name it under "Left alone": change those by hand on the Offer page. `say_fourteen_days` also has the waiting emails of a changed box written again, but for those Julian edited.
+`say_charged_once` is older than `say_fourteen_days` and refuses once its words are there. `say_unlimited` and `say_fourteen_days` leave a text staff reworded as it is and name it under "Left alone": change those by hand on the Offer page. `say_fourteen_days` also has the waiting emails of a changed box written again, but for those Julian edited.
 
 ## Moving chats between deployments
 

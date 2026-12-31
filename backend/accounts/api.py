@@ -846,19 +846,27 @@ class RemoveCard(APIView):
         if stripe_took_it_off is None and isinstance(card, dict) and card["state"] == "paid":
             row["detail"] = "This card was already charged, so it wasn't removed."
         if stripe_took_it_off is False:
-            row["detail"] = (
-                "Removed here, so it will never be charged. Stripe didn't answer: remove the "
-                "card in Stripe's dashboard too."
-            )
+            row["detail"] = f"Removed here. {founding_offer.STRIPE_SILENT}"
         return Response(row)
+
+
+class ConfirmedPriceSerializer(serializers.Serializer[None]):
+    """The dollars the confirm step named: a card with another price isn't charged."""
+
+    price = serializers.IntegerField()
 
 
 def _charge_note(charged: founding_offer.Charged | None, state: object) -> dict[str, object]:
     """What staff are told when a pressed charge left the card on file."""
     if charged is not None and charged.outcome == "unreachable":
         return {
-            "detail": "The charge didn't go through to Stripe. Press Charge again: the card is"
-            " never charged twice."
+            "detail": "Stripe didn't answer, so the card may or may not have been charged. Press"
+            " Charge again: it is never charged twice."
+        }
+    if charged is not None and charged.outcome == "repriced":
+        return {
+            "detail": f"Nothing was charged: its price changed to ${charged.dollars}. Press Charge"
+            " again to charge that."
         }
     if charged is None and state == "on_file":
         return {"detail": "This card is being charged already. Open this page again in a minute."}
@@ -874,7 +882,9 @@ class ChargeCard(APIView):
     def post(self, request: Request, pk: int) -> Response:
         _offer_is_on()
         user = get_object_or_404(User, pk=pk, is_staff=False)
-        charged = founding_offer.charge_shop(user)
+        given = ConfirmedPriceSerializer(data=request.data)
+        given.is_valid(raise_exception=True)
+        charged = founding_offer.charge_shop(user, given.validated_data["price"])
         row = _person_row(ad_limit.person(user))
         card = row.get("card")
         state = card["state"] if isinstance(card, dict) else None
@@ -891,7 +901,9 @@ class ChargeWaitingCard(APIView):
         given = EmailSerializer(data=request.data)
         given.is_valid(raise_exception=True)
         email = given.validated_data["email"].lower()
-        charged = founding_offer.charge_waiting_card(email)
+        confirmed = ConfirmedPriceSerializer(data=request.data)
+        confirmed.is_valid(raise_exception=True)
+        charged = founding_offer.charge_waiting_card(email, confirmed.validated_data["price"])
         rows = founding_offer.waiting_cards()
         state = next((row["card"]["state"] for row in rows if row["email"] == email), None)
         return Response({"waiting": rows} | _charge_note(charged, state))
@@ -921,10 +933,7 @@ class RemoveWaitingCard(APIView):
         if stripe_took_it_off is None:
             body["detail"] = "This card was already charged or removed, so it wasn't removed."
         if stripe_took_it_off is False:
-            body["detail"] = (
-                "Removed here, so it will never be charged. Stripe didn't answer: remove the "
-                "card in Stripe's dashboard too."
-            )
+            body["detail"] = f"Removed here. {founding_offer.STRIPE_SILENT}"
         return Response(body)
 
 

@@ -155,10 +155,15 @@ function ChargeConfirm({
       <span className="people-confirm">
         Charge {who} {dollars(price)} now?
       </span>
-      <button type="button" className="text-button primary" disabled={busy} onClick={onCharge}>
+      <button
+        type="button"
+        className="text-button primary tap-area"
+        disabled={busy}
+        onClick={onCharge}
+      >
         {busy ? "Charging..." : "Charge"}
       </button>
-      <button type="button" className="text-button" disabled={busy} onClick={onCancel}>
+      <button type="button" className="text-button tap-area" disabled={busy} onClick={onCancel}>
         Cancel
       </button>
     </>
@@ -354,23 +359,28 @@ export function PeopleDialog({
     if (adding !== null) return;
     setAdding("id" in row ? row.id : -1);
     setError(null);
-    if ("id" in row) setPeople(await listPeople().catch(() => people));
-    else setWaiting(await listWaitingCards().catch(() => waiting));
-    setCharging("id" in row ? row.id : row.email);
-    setAdding(null);
+    try {
+      if ("id" in row) setPeople(await listPeople());
+      else setWaiting(await listWaitingCards());
+      setCharging("id" in row ? row.id : row.email);
+    } catch {
+      setError("Couldn't read the price it has now. Nothing was charged. Try again.");
+    } finally {
+      setAdding(null);
+    }
   }
 
-  async function chargeOne(row: Person | WaitingCard) {
+  async function chargeOne(row: Person | WaitingCard, price: number) {
     if (adding !== null) return;
     setAdding("id" in row ? row.id : -1);
     setError(null);
     try {
       if ("id" in row) {
-        const charged = await chargeCard(row.id);
+        const charged = await chargeCard(row.id, price);
         setPeople((all) => all?.map((one) => (one.id === charged.id ? charged : one)) ?? all);
         setNotes((all) => ({ ...all, [charged.id]: charged.detail ?? "" }));
       } else {
-        const answer = await chargeWaitingCard(row.email);
+        const answer = await chargeWaitingCard(row.email, price);
         setWaiting(answer.waiting);
         setWaitingNote(answer.detail ?? null);
       }
@@ -554,7 +564,7 @@ export function PeopleDialog({
                       who={row.email}
                       price={row.price}
                       busy={adding !== null}
-                      onCharge={() => void chargeOne(row)}
+                      onCharge={() => void chargeOne(row, row.price)}
                       onCancel={() => setCharging(null)}
                     />
                   ) : confirmingWaiting === row.email ? (
@@ -581,7 +591,7 @@ export function PeopleDialog({
                       {preview && row.card.state === "on_file" && (
                         <button
                           type="button"
-                          className="text-button"
+                          className="text-button tap-area"
                           disabled={adding !== null || running}
                           onClick={() => void askToChargeOne(row)}
                         >
@@ -662,7 +672,7 @@ export function PeopleDialog({
                       who={person.shop || person.email}
                       price={person.price}
                       busy={adding !== null}
-                      onCharge={() => void chargeOne(person)}
+                      onCharge={() => void chargeOne(person, person.price!)}
                       onCancel={() => setCharging(null)}
                     />
                   ) : confirming === person.id ? (
@@ -689,7 +699,7 @@ export function PeopleDialog({
                       {person.price !== undefined && person.card?.state === "on_file" && (
                         <button
                           type="button"
-                          className="text-button"
+                          className="text-button tap-area"
                           disabled={adding !== null || running}
                           onClick={() => void askToChargeOne(person)}
                         >

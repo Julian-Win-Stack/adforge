@@ -207,6 +207,14 @@ def test_a_new_machine_already_has_the_words() -> None:
         ),
         (
             {
+                "terms": MONTHLY_TERMS.replace(
+                    "5.5 Renewal", "5.5 Renewal. Press Remove my card in the Service"
+                )
+            },
+            "newer words",
+        ),
+        (
+            {
                 "terms": founding_offer.STARTING_TERMS.read_text().replace(
                     "5.5 No sub", "5.5 My sub"
                 )

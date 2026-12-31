@@ -12,7 +12,7 @@ from django.core.management import call_command
 
 from accounts import founding_offer
 from accounts.models import OfferSettings, TermsVersion
-from outreach import writing
+from outreach import drafts, writing
 from outreach.management.commands.say_fourteen_days import TERMS
 from outreach.models import WritingRules
 
@@ -109,6 +109,40 @@ def test_words_julian_wrote_since_are_left_alone_and_named() -> None:
     # Not half of them: the Terms would say two things.
     assert founding_offer.current_terms().text == terms
     assert founding_offer.current().before_small_print == OfferSettings().before_small_print
+
+
+def test_an_email_box_still_telling_the_old_charge_is_named_however_much_of_it_changed() -> None:
+    machine()
+    rows = {
+        # Only its example has the known words.
+        "video_ready": "- say my own thing\nYou can make your first ad for free: [their link]",
+        "asked_for": "Money back for 14 days. The card is charged on the day AdForge launches.",
+        "unclear_reply": writing.UNCLEAR_REPLY,
+    }
+    for kind, text in rows.items():
+        WritingRules.objects.update_or_create(kind=kind, defaults={"text": text})
+
+    named = run("--apply").partition("Left alone")[2]
+
+    labels = dict(WritingRules.Kind.choices)
+    assert labels["video_ready"] in named and labels["asked_for"] in named
+    assert labels["unclear_reply"] not in named
+
+
+def test_a_waiting_email_of_a_changed_box_is_written_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    machine()
+    again: list[set[str]] = []
+
+    def write_again(kinds: dict[str, str]) -> tuple[int, int]:
+        again.append(set(kinds))
+        return 2, 1
+
+    monkeypatch.setattr(drafts, "write_kinds_again", write_again)
+
+    said = run("--apply")
+
+    assert again == [set(EMAILS)]
+    assert "written again: 2" in said and "edited them: 1" in said
 
 
 def test_a_new_machine_already_has_the_words() -> None:

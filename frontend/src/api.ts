@@ -976,13 +976,14 @@ export async function removeWaitingCard(
   return readJson(response);
 }
 
-/** Staff only: charges the card waiting for `email`, now. */
+/** Staff only: charges the card waiting for `email` the `price` staff confirmed, now. */
 export async function chargeWaitingCard(
   email: string,
+  price: number,
 ): Promise<{ waiting: WaitingCard[]; detail?: string }> {
   const response = await apiFetch(
     "/api/auth/people/waiting/charge/",
-    jsonRequest("POST", { email }),
+    jsonRequest("POST", { email, price }),
   );
   return readJson(response);
 }
@@ -1078,9 +1079,13 @@ export async function chargeTheCards(): Promise<ChargePreview> {
   return readJson<ChargePreview>(response);
 }
 
-/** Staff only: charges one account's card its price, now. Answers its new row. */
-export async function chargeCard(id: number): Promise<Person> {
-  const response = await apiFetch(`/api/auth/people/${id}/charge-card/`, jsonRequest("POST", {}));
+/** Staff only: charges one account's card the `price` staff confirmed, now. Answers its new row:
+ * nothing is charged when its price is another by then. */
+export async function chargeCard(id: number, price: number): Promise<Person> {
+  const response = await apiFetch(
+    `/api/auth/people/${id}/charge-card/`,
+    jsonRequest("POST", { price }),
+  );
   return readJson<Person>(response);
 }
 

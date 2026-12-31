@@ -12141,6 +12141,8 @@ button.shop-words-chip {
 
 .people-row-actions {
   display: flex;
+  --tap-room-x: 4px;
+  --tap-room-y: 4px;
   /* A row with every button takes a second line, instead of running out of the window. */
   max-width: 100%;
   margin-left: auto;

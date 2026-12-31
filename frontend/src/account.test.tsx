@@ -213,6 +213,8 @@ function fakeBackend() {
       if (!signedIn?.is_staff) return Response.json({}, { status: 403 });
       const row = people.find((one) => one.id === Number(chargeOne[1]))!;
       if (stripeDown) return Response.json({ ...row, detail: "Press Charge again." });
+      if (json(init).price !== row.price)
+        return Response.json({ ...row, detail: "Its price changed." });
       row.card = { ...row.card!, state: "paid", at: NOW };
       if (totals) {
         const paid_usd = totals.paid_usd + row.price!;
@@ -1565,7 +1567,14 @@ test("staff charge one shop its own price after one confirm", async () => {
   expect(await row.findByText("Charge Aryi's pearls $12 now?")).toBeTruthy();
   await user.click(row.getByRole("button", { name: "Cancel" }));
   expect(charged()).toBe(false);
+  // And changed once more while the confirm was open: the server charges nothing.
   await user.click(row.getByRole("button", { name: "Charge $12" }));
+  const confirm = await row.findByRole("button", { name: "Charge" });
+  aryi.price = 15;
+  await user.click(confirm);
+  expect(await row.findByText("Its price changed.")).toBeTruthy();
+  aryi.price = 12;
+  await user.click(row.getByRole("button", { name: "Charge $15" }));
   await user.click(await row.findByRole("button", { name: "Charge" }));
 
   expect(await row.findByText(/^Paid \$12 · Visa 4242 ·/)).toBeTruthy();

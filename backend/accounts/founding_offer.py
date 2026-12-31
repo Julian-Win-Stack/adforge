@@ -20,7 +20,7 @@ from django.contrib.auth.models import AbstractBaseUser, AnonymousUser, User
 from django.core import signing
 from django.core.cache import cache
 from django.db import connection, models, transaction
-from django.db.models import Q, Sum
+from django.db.models import F, Q, Sum
 from django.utils import timezone
 
 from . import ad_limit, founder_video, payments
@@ -313,7 +313,9 @@ class Price:
 
 def price_of(user: User) -> Price:
     normal = current().price
-    card = Payer.of(user).cards().filter(_taken()).order_by("-saved_at", "-pk").first()
+    # Its own card before one waiting for its email: that is the one a charge of it takes.
+    cards = Payer.of(user).cards().filter(_taken())
+    card = cards.order_by(F("user").asc(nulls_last=True), "-saved_at", "-pk").first()
     pays = card.price if card is not None else _price_for(user, "", normal)
     return Price(pays, own_price(user), normal)
 
@@ -359,6 +361,41 @@ def _paid_while_waiting(card: Card) -> bool:
     return card.joined_at is not None and ended is not None and ended <= card.joined_at
 
 
+@dataclass(frozen=True)
+class _FreeMonths:
+    """The months a card had before it was charged, back to back from `starts`."""
+
+    card: Card
+    starts: datetime
+    # How many of them began with this card, not with the one before it.
+    begun: int
+
+
+def _free_months(user: User, now: datetime) -> list[_FreeMonths]:
+    """The free months of each of the account's cards, oldest first. A card the shop took off
+    itself and added again goes on with the month it was in, so doing that over and over never
+    begins a new one."""
+    found: list[_FreeMonths] = []
+    goes_on: tuple[datetime, int] | None = None
+    cards = Card.objects.filter(user=user).select_related("page").order_by("saved_at", "pk")
+    for card in cards:
+        ends = [at for at in (card.removed_at, card.failed_at, card.paid_at, now) if at]
+        saved, end = _starts(card.saved_at, card), min(ends)
+        # A card first kept by paying on a pay page never had a month before launch, nor did
+        # one paid before it had an account.
+        paid_on_page = card.page is not None and card.page.takes_payment
+        if end < saved or paid_on_page or _paid_while_waiting(card):
+            continue
+        starts, before = saved, 0
+        if goes_on is not None and saved < goes_on[0] + MONTH * goes_on[1]:
+            starts, before = goes_on
+        months = (end - starts) // MONTH + 1
+        found.append(_FreeMonths(card, starts, months - before))
+        by_shop = card.removed_at is not None and card.removed_by_id == user.pk
+        goes_on = (starts, months) if by_shop else None
+    return found
+
+
 def month(user: User, now: datetime | None = None) -> Month | None:
     """The account's month now, or None when it has none: no card on file, a removed card, a
     failed charge, or a paid month that has ended."""
@@ -370,10 +407,10 @@ def month(user: User, now: datetime | None = None) -> Month | None:
         paid = _starts(card.paid_at, card)
         ends = paid + MONTH
         return Month("paid", paid, ends, card.ads_a_month) if now < ends else None
-    saved = _starts(card.saved_at, card)
-    if card.failed_at is not None or now < saved:
+    free = next((free for free in _free_months(user, now) if free.card == card), None)
+    if free is None or card.failed_at is not None:
         return None
-    starts = saved + MONTH * ((now - saved) // MONTH)
+    starts = free.starts + MONTH * ((now - free.starts) // MONTH)
     return Month("free_until_launch", starts, starts + MONTH, card.ads_a_month)
 
 
@@ -381,19 +418,11 @@ def ads_begun(user: User, now: datetime | None = None) -> int:
     """The ads of every month the account has begun, for the money stop: each 30-day month
     from a card being saved until it was removed, failed or paid, and each paid month."""
     now = now or timezone.now()
-    total = 0
-    for card in Card.objects.filter(user=user).select_related("page"):
-        ends = [at for at in (card.removed_at, card.failed_at, card.paid_at, now) if at]
-        end = min(ends)
-        saved = _starts(card.saved_at, card)
-        # A card first kept by paying on a pay page never had a month before launch, nor did
-        # one paid before it had an account.
-        paid_on_page = card.page is not None and card.page.takes_payment
-        if end >= saved and not paid_on_page and not _paid_while_waiting(card):
-            total += card.ads_a_month * ((end - saved) // MONTH + 1)
-        if card.paid_at is not None:
-            total += card.ads_a_month
-    return total
+    free = sum(each.card.ads_a_month * each.begun for each in _free_months(user, now))
+    paid = Card.objects.filter(user=user, paid_at__isnull=False).aggregate(ads=Sum("ads_a_month"))[
+        "ads"
+    ]
+    return free + (paid or 0)
 
 
 def _taken() -> Q:
@@ -692,9 +721,9 @@ def record(page_id: str) -> Card | None:
         cards = payer.cards()
         removed_since = cards.filter(removed_at__gte=page.opened_at).exists()
         if cards.filter(removed_at=None).exists() or removed_since:
-            # Two pages finished, or staff removed the card after this page opened (Stripe
-            # may resend a page's call for days): no card comes back, and this one is taken
-            # off Stripe.
+            # Two pages finished, or the card was removed, by staff or the shop, after this page
+            # opened (Stripe may resend a page's call for days): no card comes back, and this
+            # one is taken off Stripe.
             extra = saved.payment_method_id
             card = None
         else:
@@ -900,19 +929,26 @@ def mail_staff_card_added(card: Card) -> None:
     )
 
 
+# What staff do when a card was removed here and Stripe couldn't be asked about it.
+STRIPE_SILENT = (
+    "Stripe didn't answer: in Stripe's dashboard, remove the card too and look for a payment from"
+    " it. If it was charged, refund it there."
+)
+
+
 def mail_staff_card_removed(user: User, stripe_took_it_off: bool) -> None:
     """Tells staff a shop removed its own card."""
     from .emails import send_to_staff
 
     email = user.email or user.username
     lines = [
-        f"{email} removed its card in the app. It is never charged, and downloading is locked"
+        f"{email} removed its card in the app. AdForge won't charge it, and downloading is locked"
         " again until it adds one.",
         f"Cards on file: {spots_taken()} of {current().spots} spots.",
         f"See them on Free ads and cards: {settings.PUBLIC_APP_URL.rstrip('/')}/people",
     ]
     if not stripe_took_it_off:
-        lines.insert(1, "Stripe didn't answer: remove the card in Stripe's dashboard too.")
+        lines.insert(1, STRIPE_SILENT)
     send_to_staff(subject=f"{email} removed its card", lines=lines)
 
 
@@ -975,7 +1011,7 @@ def remove_card(user: User, by: User) -> bool | None:
     """Staff remove the account's card: its month ends now and it is never charged. The
     card is taken off Stripe after it is removed here, so Stripe can never hold the removal
     up. Answers None when it has no card on file (or it was already charged), else whether
-    Stripe took it off too."""
+    Stripe answered: it took the card off too and had never charged it."""
     return _remove(Payer.of(user).cards(), by)
 
 
@@ -989,13 +1025,15 @@ def remove_my_card(user: User) -> bool:
     this account: one waiting for its email may be somebody else's (ADR 0055). Answers whether
     the card is off: False only when it was already charged."""
     mine = Card.objects.filter(user=user)
-    stripe_took_it_off = _remove(mine, user)
-    if stripe_took_it_off is None:
+    stripe_answered = _remove(mine, user)
+    if stripe_answered is None:
         # Removed before, in another tab, is what the shop wants too.
         return not mine.filter(removed_at=None).exists()
     from . import tasks
 
-    tasks.mail_card_removed.delay(user.pk, stripe_took_it_off)
+    # The card is off by now, so a queue that is down mustn't answer the shop that it isn't.
+    mail = partial(tasks.mail_card_removed.delay, user.pk, stripe_answered)
+    transaction.on_commit(mail, robust=True)
     return True
 
 
@@ -1005,6 +1043,20 @@ def _remove(cards: models.QuerySet[Card], by: User) -> bool | None:
         if card is None or card.paid_at is not None:
             # A charged card stays as it is, also one charged while this waited on its lock.
             return None
+        never_charged = True
+        if card.payment_method_id:
+            # A charge whose answer was lost left it on file: it has paid, so it stays.
+            try:
+                earlier = payments.paid_charge(
+                    customer_id=card.stripe_customer_id, card_ref=_card_ref(card)
+                )
+            except payments.StripeFailed:
+                logger.exception("Couldn't ask Stripe whether %s's card has paid", email_of(card))
+                never_charged = False
+            else:
+                if earlier is not None:
+                    _was_charged(card, earlier)
+                    return None
         card.removed_at = timezone.now()
         card.removed_by = by
         card.save(update_fields=["removed_at", "removed_by"])
@@ -1015,7 +1067,16 @@ def _remove(cards: models.QuerySet[Card], by: User) -> bool | None:
     except payments.StripeFailed:
         logger.exception("Removed %s's card here, but Stripe didn't take it off", email_of(card))
         return False
-    return True
+    return never_charged
+
+
+def _was_charged(card: Card, earlier: payments.PaidCharge) -> None:
+    """Keeps a payment Stripe took from the card whose answer was lost, at what it took: staff
+    may have changed the price since."""
+    if card.price != earlier.dollars:
+        card.price = earlier.dollars
+        card.save(update_fields=["price"])
+    has_paid(card, payment_id=earlier.payment_id)
 
 
 def card_state(user: User) -> dict[str, Any] | None:
@@ -1065,7 +1126,7 @@ def totals() -> dict[str, int]:
 _CHARGING = "accounts:charging-the-cards"
 _CHARGING_FOR = 10 * 60
 
-Outcome = Literal["paid", "failed", "unreachable"]
+Outcome = Literal["paid", "failed", "unreachable", "repriced"]
 
 
 def _to_charge() -> models.QuerySet[Card]:
@@ -1139,13 +1200,14 @@ class Charged:
     reason: str = ""
 
 
-def charge(card_id: int) -> Charged | None:
+def charge(card_id: int, confirmed: int | None = None) -> Charged | None:
     """Charges the card its price once, under a lock on it, so two runs
     never charge it twice (a run that finds it locked leaves it to the other). A charge
     Stripe already made for it is kept, at what it took. Paid: the paid month starts and the
     receipt goes. Declined, needing the cardholder, or a card Stripe can't charge: the
     failure and Stripe's reason are kept, the month ends and the shop is emailed. None when
-    it is no longer to be charged."""
+    it is no longer to be charged. `confirmed` is the price staff said yes to: at any other
+    nothing is charged ("repriced")."""
     with transaction.atomic():
         card = (
             _to_charge()
@@ -1157,28 +1219,25 @@ def charge(card_id: int) -> Charged | None:
         if card is None:
             return None
         email = email_of(card)
+        if confirmed is not None and card.price != confirmed:
+            return Charged(email, "repriced", card.price)
         try:
             earlier = payments.paid_charge(
                 customer_id=card.stripe_customer_id, card_ref=_card_ref(card)
             )
-            done = (
-                payments.Charge(paid=True, payment_id=earlier.payment_id)
-                if earlier
-                else payments.charge_saved_card(
-                    customer_id=card.stripe_customer_id,
-                    payment_method_id=card.payment_method_id,
-                    dollars=card.price,
-                    idempotency_key=_charge_key(card),
-                    card_ref=_card_ref(card),
-                )
+            if earlier is not None:
+                _was_charged(card, earlier)
+                return Charged(email, "paid", card.price)
+            done = payments.charge_saved_card(
+                customer_id=card.stripe_customer_id,
+                payment_method_id=card.payment_method_id,
+                dollars=card.price,
+                idempotency_key=_charge_key(card),
+                card_ref=_card_ref(card),
             )
         except payments.StripeFailed as failed:
             logger.exception("Couldn't reach Stripe to charge %s's card", email)
             return Charged(email, "unreachable", card.price, str(failed))
-        if earlier and card.price != earlier.dollars:
-            # Staff changed the price after a charge whose answer was lost.
-            card.price = earlier.dollars
-            card.save(update_fields=["price"])
         if done.paid:
             has_paid(card, payment_id=done.payment_id)
             return Charged(email, "paid", card.price)
@@ -1192,11 +1251,11 @@ def charge(card_id: int) -> Charged | None:
         return Charged(email, "failed", card.price, done.reason)
 
 
-def _charge_one(card_id: int) -> Charged | None:
+def _charge_one(card_id: int, confirmed: int | None = None) -> Charged | None:
     """charge(), with any other error kept to this card: it is logged, the card stays on
     file, and the run goes on to the next."""
     try:
-        return charge(card_id)
+        return charge(card_id, confirmed)
     except Exception as failed:
         logger.exception("Charging card %s failed", card_id)
         card = Card.objects.select_related("user").filter(pk=card_id).first()
@@ -1205,21 +1264,22 @@ def _charge_one(card_id: int) -> Charged | None:
         return Charged(email_of(card), "unreachable", card.price, str(failed))
 
 
-def charge_shop(user: User) -> Charged | None:
-    """Staff charge this account's card now, on any day and whether or not AdForge has launched,
-    which it doesn't change (ADR 0073). None when it has no card to charge, or another press is
-    charging it."""
-    return _charge_first(Card.objects.filter(user=user))
+def charge_shop(user: User, confirmed: int) -> Charged | None:
+    """Staff charge this account's card the price they `confirmed` now, on any day and whether or
+    not AdForge has launched, which it doesn't change (ADR 0073). None when it has no card
+    to charge, or another press is charging it."""
+    return _charge_first(Card.objects.filter(user=user), confirmed)
 
 
-def charge_waiting_card(email: str) -> Charged | None:
+def charge_waiting_card(email: str, confirmed: int) -> Charged | None:
     """charge_shop, for a card waiting for an account made with `email`."""
-    return _charge_first(Card.objects.filter(user=None, email=email.strip().lower()))
+    waiting = Card.objects.filter(user=None, email=email.strip().lower())
+    return _charge_first(waiting, confirmed)
 
 
-def _charge_first(cards: models.QuerySet[Card]) -> Charged | None:
+def _charge_first(cards: models.QuerySet[Card], confirmed: int) -> Charged | None:
     card = (cards & _to_charge()).order_by("-saved_at", "-pk").first()
-    return None if card is None else _charge_one(card.pk)
+    return None if card is None else _charge_one(card.pk, confirmed)
 
 
 def charge_the_cards(run: str | None = None, card_ids: list[int] | None = None) -> list[Charged]:
