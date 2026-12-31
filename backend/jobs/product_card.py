@@ -4,7 +4,6 @@ import json
 import logging
 import re
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from dataclasses import dataclass, replace
 from hashlib import sha256
@@ -20,7 +19,7 @@ from gateway.types import Handoff, Image
 
 from . import job_locks, joined_pages, notices, page
 from .models import Job, Product
-from .threads import closing_its_connection
+from .threads import BackgroundPool, closing_its_connection
 from .tiny_product import size_line
 
 logger = logging.getLogger(__name__)
@@ -58,7 +57,9 @@ A second page was joined to this one: the shop owner sells the products of the p
 as one product made of these pieces. Cover every piece in each fact. The name names all the
 pieces, joined with "and"; the size and the behaviour say which piece each fact belongs to."""
 
-_reading = ThreadPoolExecutor(max_workers=4, thread_name_prefix="product-card")
+# Not resumable: a card's model call may be billed, so one cut short is never asked again and the
+# card ends failed.
+_reading = BackgroundPool(max_workers=4, name="product-card", resumable=False)
 
 
 class ProductCard(BaseModel):
@@ -246,7 +247,8 @@ def resume(job: Job) -> None:
 
 
 def resume_interrupted() -> None:
-    """Resume cards whose accepted page was kept before the worker exited."""
+    """Resume the cards of accepted pages whose worker stopped before they were written. One
+    being written now, on any worker, is left alone."""
     jobs = (
         Job.with_dropped.filter(
             product__product_card_status=PENDING, session__deleted_at__isnull=True
@@ -257,7 +259,8 @@ def resume_interrupted() -> None:
         .distinct("product_id")
     )
     for job in jobs.iterator():
-        resume(job)
+        if not job_locks.in_use(job_locks.PRODUCT_CARD_LOCK, str(job.product_id)):
+            resume(job)
 
 
 def _submit(job: Job, source: _Source) -> None:

@@ -240,8 +240,10 @@ Then it takes one of two paths and prints which and why.
   processes a start takes about a minute, and nobody waits for it. Once the new one answers, the
   old one stops taking tasks and the new one is told to take them, so a task waits in the queue
   for a few seconds at most. Then the old one is told to stop: it finishes the tasks it runs, for
-  up to 30 minutes, and Docker ends it. The deploy doesn't wait for that, and a reboot doesn't
-  bring it back. The next piece of each ad runs on the new worker. Then beat and mail restart.
+  up to 30 minutes, and any Product card or size it is reading, and Docker ends it. The deploy
+  doesn't wait for that, and a reboot doesn't bring it back. What a killed worker leaves
+  unfinished, the every-minute check picks up on the new one (`agents/tasks.py`,
+  `fail_dead_steps`). The next piece of each ad runs on the new worker. Then beat and mail restart.
 - A new worker that doesn't answer within 5 minutes is removed, and the old one never stopped taking
   tasks. If the new one answers but doesn't take tasks, it is removed and the old one takes them
   again. Either way the new backend is removed too, and the deploy fails with visitors and ads on

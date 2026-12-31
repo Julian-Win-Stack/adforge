@@ -211,8 +211,9 @@ CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 # How long Redis waits for a task to finish before it hands it out again. Its default, one
 # hour, is shorter than a scene step can run (a scene agent's renders, and owner notes that
 # keep it going), so a second copy would film and pay again beside the first (fix triage
-# SA8). A worker that stops is dealt with as it starts (carry_on_after_the_worker_starts),
-# not by this. Celery reads it from here for the Redis broker.
+# SA8). What a stopped worker leaves is dealt with as a worker starts alone
+# (carry_on_after_the_worker_starts) and by the every-minute checks (fail_dead_steps), not by
+# this. Celery reads it from here for the Redis broker.
 CELERY_BROKER_TRANSPORT_OPTIONS = {
     "visibility_timeout": int(os.environ.get("CELERY_VISIBILITY_TIMEOUT_SECONDS", 12 * 60 * 60))
 }
@@ -334,6 +335,10 @@ STEP_DEAD_AFTER_SECONDS = 120.0
 # again: its worker was killed. Its heartbeat beats on a thread of its own, so a long paid
 # render keeps it seen (Julian 2026-10-22, 5 minutes).
 STEP_FAILED_AFTER_SECONDS = 300.0
+# How long a scene step sent to the workers may go untaken before it is looked for in the queue,
+# and sent again when it isn't there: the worker that was handed it was killed
+# (agents/tasks.py:_send_lost_steps_again).
+STEP_UNTAKEN_AFTER_SECONDS = 120.0
 CELERY_BEAT_SCHEDULE = {
     "mail-staff-about-shops": {
         "task": "activity.tasks.mail_staff_about_shops",

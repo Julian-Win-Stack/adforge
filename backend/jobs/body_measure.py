@@ -306,25 +306,22 @@ def photos_for_size(photos: Sequence[LibraryEntry]) -> list[LibraryEntry]:
 
 
 def size_from_photos(
-    job: Job, photos: Sequence[LibraryEntry], *, resume_size: bool = False
+    job: Job, photos: Sequence[LibraryEntry]
 ) -> tuple[float, list[dict[str, object]]] | None:
     """The product's main part's longest side in millimetres, read from the shop's own photos
     of it worn or held. Measure photos labelled hands only, then body, then eligible
     unlabelled photos, each by library number. Keep the median from the first three successes
     across up to eight photos, rounded to 0.1 mm, along with each attempt's result or reason.
     When no photo gives a size, return None. A failed call skips its photo with a developer
-    notice."""
+    notice, and isn't asked again for this product, nor is one a stopped worker left unanswered:
+    it may have been billed."""
     found: list[float] = []
     record: list[dict[str, object]] = []
     for item in photos_for_size(photos):
         try:
             with PIL.Image.open(io.BytesIO(file_store.read(item.file))) as opened:
                 width, height = opened.size
-            measured = (
-                measure(job, item.file, resume_size=True)
-                if resume_size
-                else measure(job, item.file)
-            )
+            measured = measure(job, item.file, resume_size=True)
         except Exception as error:  # A measurement never stops the look line.
             logger.warning("Job %s: photo %s size measure failed: %s", job.pk, item.number, error)
             origin = "customer's" if isinstance(item.source, CustomerPhoto) else "shop's"

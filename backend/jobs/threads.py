@@ -1,7 +1,8 @@
 """Work run in a thread of its own."""
 
+import os
 from collections.abc import Callable, Iterator, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import copy_context
 from typing import Any
@@ -17,6 +18,44 @@ PAGE_PHOTO_CONCURRENCY = 12
 # Work on a page's pictures in memory (decoding and measuring them), this many at once: enough
 # to use a machine's cores without holding a whole page of large decoded pictures at a time.
 PICTURE_WORK_CONCURRENCY = 4
+
+
+class BackgroundPool:
+    """Threads for work nobody waits for. Unlike a plain executor's, its work is finished by a
+    Celery process that ends (`finish_background_work`), and it still runs in a process forked
+    after it was used: a fork copies the executor without its threads, so a copy takes work and
+    never does it. `resumable` work can be cut short: a check, or the next use, carries it on."""
+
+    def __init__(self, max_workers: int, name: str, *, resumable: bool) -> None:
+        self.resumable = resumable
+        self._max_workers = max_workers
+        self._name = name
+        self._start_empty()
+        os.register_at_fork(after_in_child=self._start_empty)
+        _background_pools.append(self)
+
+    def _start_empty(self) -> None:
+        self._threads = ThreadPoolExecutor(self._max_workers, thread_name_prefix=self._name)
+
+    def submit(self, work: Callable[..., object], *args: Any) -> Future[object]:
+        """Raises RuntimeError once the process is ending."""
+        return self._threads.submit(work, *args)
+
+    def finish(self) -> None:
+        """Take no more work, and wait for what was taken."""
+        self._threads.shutdown(wait=True)
+
+
+_background_pools: list[BackgroundPool] = []
+
+
+def finish_background_work(*, recycled: bool) -> None:
+    """Wait for this process's background work before it ends. A process that is only `recycled`
+    may already have been given one more task, which waits as long as this does, so it waits
+    just for the work that can't be resumed."""
+    for pool in _background_pools:
+        if not (recycled and pool.resumable):
+            pool.finish()
 
 
 def closing_its_connection[Out](work: Callable[..., Out], *args: Any) -> Out:
