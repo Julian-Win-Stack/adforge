@@ -397,7 +397,7 @@ _BLOCKS = ["p", "div", "li", "tr", "blockquote", "h1", "h2", "h3", "h4"]
 # A web address with its "https://", without what may follow it with no space: a full stop, a
 # bracket, a long dash, a comma and the next address.
 _ADDRESS = re.compile(
-    r"""(https?://(?:(?!,https?://)[^\s<>"“”‘’—–])*[\w/=&#%~+$@-])""",  # noqa: RUF001
+    r"""(https?://(?:(?!,https?://)[^\s<>"“”‘’—–])*[\w/=&#%~+$@-])""",
     re.IGNORECASE,
 )
 
