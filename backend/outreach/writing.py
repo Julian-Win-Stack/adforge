@@ -26,8 +26,10 @@ Rules
 - Give the video link.
 - Say how little it took: only the product link was pasted, the AI did the rest, about \
 2 minutes of my time.
-- Tell them they can do the same for any of their products and can make their first ad \
-for free, with their link.
+- Tell them they can do the same for any of their products and that making their first ad is \
+free, with their link.
+- Then say, on a line of its own: to download it, they add a card, and nothing is charged for at \
+least 14 days.
 - Short. No "I hope this finds you well".
 - Never name the tools the videos are made with.
 
@@ -39,7 +41,9 @@ Here's your video: [video link]
 All I did was paste your product link. The AI picked the idea, filmed it and added the music. \
 It took about 2 minutes of my time.
 
-You can do the same for any of your products. You can make your first ad for free: [their link]
+You can do the same for any of your products. Making your first ad is free: [their link]
+
+To download it, you add a card. Nothing is charged for at least 14 days.
 
 Julian"""
 
@@ -49,9 +53,9 @@ Rules
 - If they ask the price: you can make your first ad for free. After that it is $20 for one \
 month of unlimited videos, charged once. It doesn't renew: they pay again only if they buy \
 another month in the app.
-- If they ask about downloading a video: downloading needs a card on file. Adding it costs $0 \
-today. The card is charged $20 once, on the day AdForge launches, for one month of unlimited \
-videos, and it doesn't renew.
+- If they ask about downloading a video: downloading needs a card on file. Nothing is charged \
+for at least 14 days, and I email them before any charge. Then it is $20 once, for one month of \
+unlimited videos, and it doesn't renew.
 - Never name the tools the videos are made with or say how they are made.
 - End with their link: [their link]"""
 
@@ -62,9 +66,9 @@ Rules
 - If they ask the price: you can make your first ad for free. After that it is $20 for one \
 month of unlimited videos, charged once. It doesn't renew: they pay again only if they buy \
 another month in the app.
-- If they ask about downloading a video: downloading needs a card on file. Adding it costs $0 \
-today. The card is charged $20 once, on the day AdForge launches, for one month of unlimited \
-videos, and it doesn't renew.
+- If they ask about downloading a video: downloading needs a card on file. Nothing is charged \
+for at least 14 days, and I email them before any charge. Then it is $20 once, for one month of \
+unlimited videos, and it doesn't renew.
 - Never name the tools the videos are made with or say how they are made."""
 
 # The answers are Julian's own words from the spec, with the one he was offered added.
@@ -145,7 +149,7 @@ def names_product(text: str) -> bool:
 
 def writing_rules(kind: WritingRules.Kind) -> WritingRules:
     """The box for this kind of email. Each starts with its words (migrations 0001, 0007, 0009,
-    0015 to 0017); a database emptied since gets the starting text back on first read."""
+    0015 to 0017, 0023); a database emptied since gets the starting text back on first read."""
     rules, _ = WritingRules.objects.get_or_create(
         kind=kind, defaults={"text": STARTING.get(kind, "")}
     )

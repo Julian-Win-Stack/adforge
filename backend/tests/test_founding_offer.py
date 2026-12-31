@@ -25,12 +25,11 @@ STARTING_TERMS = (
 # The box Julian approved on Dec 13 2026: a headline, then rows of "lead | detail".
 APPROVED_LINES = [
     "First 20 shops:",
-    "Unlimited free video ads now | Free until the day we launch, in a few weeks.",
-    "$20 once. No renewal. | We charge your card $20 once, on the day we launch, for one month of"
-    " unlimited videos. You pay again only if you buy another month in the app.",
-    "Fixes to your ads are free | You can fix the ads you created as many times as you want.",
-    "Money back for 14 days | We email you on the day we launch and charge your card. Not"
-    " happy? Email us within 14 days and you get your $20 back.",
+    "Download this ad and make unlimited ads from today",
+    "Nothing is charged for at least 14 days | I email you before any charge.",
+    "$20 once for one month of unlimited videos. No renewal. | Is $20 a problem? Email"
+    " hello@adforge.media for a discount.",
+    "Money back for 14 days",
 ]
 
 
@@ -70,11 +69,12 @@ def test_a_fresh_database_has_the_starting_offer_and_terms_version_1() -> None:
     assert [filled(line) for line in settings["before_lines"].split("\n")] == APPROVED_LINES
     assert settings["before_button"] == "Add your card"
     assert filled(settings["before_small_print"]) == (
-        "Your card is charged $20 once, on the day AdForge launches, and never again unless"
-        " you buy another month. By adding your card you agree to the {terms}."
+        "Your card is kept by Stripe. I never see the number."
     )
     assert (settings["before_note"], settings["after_note"]) == ("", "")
-    assert settings["before_button_note"] == "$0 today. {price} once on launch day. No renewal."
+    assert settings["before_button_note"] == (
+        "Changed your mind? Press Remove my card in the app and you are never charged."
+    )
     assert settings["after_button_note"] == "One payment. No renewal."
     assert settings["after_button"] == "Pay {price}"
     assert settings["receipt_subject"] == "Your AdForge receipt"
@@ -117,7 +117,7 @@ def test_a_new_price_fills_every_price_in_the_boxes_and_the_terms() -> None:
     settings = read(client)["settings"]
     assert settings["after_button"] == "Pay {price}"  # the text itself is untouched
     assert filled(settings["after_button"]) == "Pay $25"
-    assert "$25 once. No renewal. |" in filled(settings["before_lines"])
+    assert "$25 once for one month" in filled(settings["before_lines"])
     terms = public_terms()["text"]
     assert "a single payment of $25 (the" in terms
     assert "{price}" not in terms and "$20" not in terms

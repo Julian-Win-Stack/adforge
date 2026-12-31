@@ -208,6 +208,20 @@ function fakeBackend() {
       }
       return Response.json(charge);
     }
+    const chargeOne = path.match(/^\/api\/auth\/people\/(\d+)\/charge-card\/$/);
+    if (chargeOne && method === "POST") {
+      if (!signedIn?.is_staff) return Response.json({}, { status: 403 });
+      const row = people.find((one) => one.id === Number(chargeOne[1]))!;
+      if (stripeDown) return Response.json({ ...row, detail: "Press Charge again." });
+      if (json(init).price !== row.price)
+        return Response.json({ ...row, detail: "Its price changed." });
+      row.card = { ...row.card!, state: "paid", at: NOW };
+      if (totals) {
+        const paid_usd = totals.paid_usd + row.price!;
+        totals = { ...totals, on_file: totals.on_file - 1, paid: totals.paid + 1, paid_usd };
+      }
+      return Response.json(row);
+    }
     const cardOff = path.match(/^\/api\/auth\/people\/(\d+)\/remove-card\/$/);
     if (cardOff && method === "POST") {
       if (!signedIn?.is_staff) return Response.json({}, { status: 403 });
@@ -1378,7 +1392,7 @@ test("staff see each account's card and the totals, and remove a card after one 
   expect(hilla.getByText("Payment failed · Card declined.")).toBeTruthy();
   expect(hilla.getByRole("button", { name: "Remove card" })).toBeTruthy();
   const eddie = within(dialog.getByRole("listitem", { name: "eddie@shop.example" }));
-  expect(eddie.getByText("Paid · Dec 10")).toBeTruthy();
+  expect(eddie.getByText("Paid · Visa 4242 · Dec 10")).toBeTruthy();
   expect(eddie.queryByRole("button", { name: "Remove card" })).toBeNull();
   const jerome = within(dialog.getByRole("listitem", { name: "jerome@shop.example" }));
   expect(jerome.queryByText(/Card/)).toBeNull();
@@ -1527,6 +1541,68 @@ test("staff charge the cards after a confirm that names the cards and the total"
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("staff charge one shop its own price after one confirm", async () => {
+  const backend = fakeBackend();
+  backend.account("julian@adforge.example", "staff-password", true);
+  const card = { state: "on_file" as const, brand: "visa", last4: "4242", at: NOW, reason: "" };
+  const aryi: Person = { ...ARYI, shop: "Aryi's pearls", price: 20, normal_price: 20, card };
+  backend.person(aryi);
+  backend.person({ ...HILLA, price: 20, card });
+  backend.cardTotals({ on_file: 2, spots: 20, taken: 2, paid: 0, failed: 0, paid_usd: 0 });
+  backend.charges({ cards: 2, total_usd: 40 }, () => {});
+  backend.signIn("julian@adforge.example");
+  window.history.replaceState(null, "", "/people");
+  const user = setup();
+  render(<App />);
+  const dialog = within(await screen.findByRole("dialog", { name: "Free ads and cards" }));
+  const row = within(await dialog.findByRole("listitem", { name: "aryi@shop.example" }));
+  const charged = () => backend.requests.some((r) => r.url.endsWith("/charge-card/"));
+
+  // The price changed in another tab since: the confirm names the new one.
+  const before = await row.findByRole("button", { name: "Charge $20" });
+  aryi.price = 12;
+  await user.click(before);
+  expect(await row.findByText("Charge Aryi's pearls $12 now?")).toBeTruthy();
+  await user.click(row.getByRole("button", { name: "Cancel" }));
+  expect(charged()).toBe(false);
+  // And changed once more while the confirm was open: the server charges nothing.
+  await user.click(row.getByRole("button", { name: "Charge $12" }));
+  const confirm = await row.findByRole("button", { name: "Charge" });
+  aryi.price = 15;
+  await user.click(confirm);
+  expect(await row.findByText("Its price changed.")).toBeTruthy();
+  aryi.price = 12;
+  await user.click(row.getByRole("button", { name: "Charge $15" }));
+  await user.click(await row.findByRole("button", { name: "Charge" }));
+
+  expect(await row.findByText(/^Paid \$12 · Visa 4242 ·/)).toBeTruthy();
+  expect(row.queryByRole("button", { name: /^Charge/ })).toBeNull();
+  expect(
+    await dialog.findByText("1 card on file · 2 of 20 spots · 1 paid · 0 failed · $12 paid in"),
+  ).toBeTruthy();
+  const hilla = within(dialog.getByRole("listitem", { name: "hilla@shop.example" }));
+  expect(hilla.getByRole("button", { name: "Charge $20" })).toBeTruthy();
+});
+
+test("a charge Stripe never got leaves the card on file with a note", async () => {
+  const backend = fakeBackend();
+  backend.account("julian@adforge.example", "staff-password", true);
+  const card = { state: "on_file" as const, brand: "visa", last4: "4242", at: NOW, reason: "" };
+  backend.person({ ...ARYI, price: 20, card });
+  backend.stripeIsDown();
+  backend.signIn("julian@adforge.example");
+  window.history.replaceState(null, "", "/people");
+  const user = setup();
+  render(<App />);
+  const row = within(await screen.findByRole("listitem", { name: "aryi@shop.example" }));
+
+  await user.click(row.getByRole("button", { name: "Charge $20" }));
+  await user.click(await row.findByRole("button", { name: "Charge" }));
+
+  expect(await row.findByText("Press Charge again.")).toBeTruthy();
+  expect(row.getByRole("button", { name: "Charge $20" })).toBeTruthy();
 });
 
 test("Cancel on the confirm charges nothing", async () => {

@@ -133,6 +133,7 @@ def test_staff_hear_when_a_waiting_card_was_not_removed_or_stripe_did_not_answer
         raise payments.StripeFailed("Stripe is down")
 
     monkeypatch.setattr(payments, "remove_card", down)
+    monkeypatch.setattr(payments, "paid_charge", lambda **_: None)
     answer = api.post(remove, {"email": EMAIL}, format="json").json()
     assert "Stripe didn't answer" in answer["detail"]
     assert Card.objects.get().removed_at is not None

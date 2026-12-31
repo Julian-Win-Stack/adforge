@@ -1712,6 +1712,8 @@ def test_empty_boxes_get_the_starting_words_and_saved_ones_stay() -> None:
     migration.fill(apps, None)
     importlib.import_module("outreach.migrations.0016_first_ad_for_free").reword(apps, None)
     importlib.import_module("outreach.migrations.0017_charged_once").reword(apps, None)
+    fourteen_days = importlib.import_module("outreach.migrations.0023_fourteen_days_words")
+    fourteen_days.new_machine_starts_with_them(apps, None)
     link.refresh_from_db()
     assert link.sent_at == link.made_at  # Activity shows when an old link really went.
     texts = dict(WritingRules.objects.values_list("kind", "text"))
@@ -1745,8 +1747,8 @@ def test_saved_boxes_say_the_offer_is_charged_once() -> None:
     migration = importlib.import_module("outreach.migrations.0017_charged_once")
     migration.reword(apps, None)
     box = WritingRules.objects.get(kind="unclear_reply")
-    [price, downloading] = writing.ASKED_FOR.split("\n")[2:4]
-    assert box.text == f"Mine\n{price}\n{downloading}\nBye"
+    price = writing.ASKED_FOR.split("\n")[2]
+    assert box.text == f"Mine\n{price}\n{migration.DOWNLOADING}\nBye"
     assert box.changed_at > then
     asked = WritingRules.objects.get(kind="follow_up")
     assert asked.text == f"Mine\n{answer}\nBye"

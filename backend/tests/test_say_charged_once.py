@@ -102,10 +102,10 @@ def test_apply_changes_only_the_charge_and_a_second_run_changes_nothing() -> Non
     assert offer.before_lines.split("\n") == [
         "First {spots} shops:",
         "Unlimited videos | Free until we launch.",
-        before[2],
+        before[3],
         "Money back for 14 days | You get your {price} back.",
     ]
-    assert before[2].startswith("{price} once. No renewal. |")
+    assert before[3].startswith("{price} once for one month")
     assert offer.after_lines.split("\n") == [
         "Our offer:",
         after[1],
@@ -114,7 +114,7 @@ def test_apply_changes_only_the_charge_and_a_second_run_changes_nothing() -> Non
     assert offer.before_small_print == models.BEFORE_SMALL_PRINT
     assert offer.after_small_print == models.AFTER_SMALL_PRINT
     assert offer.receipt_body == models.RECEIPT_BODY
-    assert offer.before_button_note == "$0 today. {price} once on launch day. No renewal."
+    assert offer.before_button_note == OfferSettings().before_button_note
     assert offer.after_button_note == "One payment. No renewal."
     assert (offer.failed_line, offer.failed_body) == (
         OfferSettings().failed_line,
@@ -204,6 +204,14 @@ def test_a_new_machine_already_has_the_words() -> None:
         (
             {"after_lines": "Offer:\nWorth $150 a video | Free.\nThen | {price} a month."},
             "Lines after launch: another row tells a repeating charge",
+        ),
+        (
+            {
+                "terms": MONTHLY_TERMS.replace(
+                    "5.5 Renewal", "5.5 Renewal. Press Remove my card in the Service"
+                )
+            },
+            "newer words",
         ),
         (
             {

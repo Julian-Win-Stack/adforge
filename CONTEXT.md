@@ -12,14 +12,14 @@ Words that mean something special in this app, or are easily mixed up. How thing
 - **Staff note**: staff's private text on a session. Shop owners and the Producer never see it.
 - **Post question** and **Shared question**: the first asks a shop owner whether they'd post their own finished ad; the second asks a viewer of a staff account's shared video whether it is good enough to post.
 - **Free ads**: how many ads an account may start in total. One is used when an ad gets its story, and dropping the ad doesn't give it back. Fixes and new versions are free.
-- **Card on file**: a card saved for the founding offer and not charged yet. A removed card is never charged. A **waiting card** came through the pay link from an email with no account yet; it joins the account made later with that email.
+- **Card on file**: a card saved for the founding offer and not charged yet. Staff charge it on any day, alone or with all the others; the shop can remove it itself until then. A removed card is never charged. A **waiting card** came through the pay link from an email with no account yet; it joins the account made later with that email.
 - **Download lock**: an account with no card on file and no payment can watch the Producer's videos but not download them; Download opens the founding offer instead.
 - **Preview mark**: see-through "AdForge preview" words across a finished ad. While its switch on the Offer page is on, whoever the download lock locks watches the preview copy; off, they watch the clean ad.
 - **Founder note**: Julian's own words at the top of the founding offer's box, asking for the card. Not the box's quiet line (`note`), and not a staff note.
 - **Founder video**: Julian's own video beside the founder note, chosen on the Offer page. Not an ad.
 - **Offer look**: one person seeing one offer box in one page load, with how much of the founder video they played.
 - **Pay link**: our public `/pay` page, not Stripe's Payment Links.
-- **Month**: 30 days of founding-offer ads, not a calendar month. Free ones run back to back from the card being saved until launch; then one paid month. A shop reads it as unlimited ads; its number is a silent limit only staff see.
+- **Month**: 30 days of founding-offer ads, not a calendar month. Free ones run back to back from the card being saved until it is charged; then one paid month. A shop reads it as unlimited ads; its number is a silent limit only staff see.
 - **Launch day**: when Julian presses Charge the cards. Never shown to shops.
 
 ### The conversation

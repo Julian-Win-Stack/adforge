@@ -36,17 +36,17 @@ In these Terms: "Account" means the account you create to use the Service. "Ad" 
 
 5.1 Founding Shop Offer. The Founding Shop Offer is available to the first {spots} Accounts that add a valid payment method, and may be withdrawn for new Accounts at any time. An Account that has added a valid payment method under the Founding Shop Offer may generate Ads at no charge until Launch Day, subject to section 4.3.
 
-5.2 Authorization to charge. By adding a payment method to your Account, you authorize AdForge, through its Payment Processor, to charge that payment method a single payment of {price} (the "Founding Charge") on Launch Day.
+5.2 Authorization to charge. By adding a payment method to your Account, you authorize AdForge, through its Payment Processor, to charge that payment method a single payment of {price} (the "Founding Charge") on a day AdForge chooses, not sooner than 14 days after you add the payment method.
 
-5.3 Launch Day. AdForge chooses Launch Day at its discretion. AdForge is not required to announce Launch Day in advance or to give notice before the Founding Charge is made. You will receive a receipt by email when the Founding Charge is made.
+5.3 When we charge. The Founding Charge may be made before, on or after Launch Day. We email you before the Founding Charge is made, and you will receive a receipt by email when it is made. If it is made before Launch Day, it takes the place of the Ads at no charge under section 5.1 from that day.
 
-5.4 What the Founding Charge covers. The Founding Charge pays for one Monthly period of the Service, beginning on Launch Day, during which your Account may generate Ads, subject to section 4.3.
+5.4 What the Founding Charge covers. The Founding Charge pays for one Monthly period of the Service, beginning on the day of the charge, during which your Account may generate Ads, subject to section 4.3.
 
-5.5 No subscription. The Founding Charge is a one-time payment. It does not renew, and AdForge will not charge your payment method again without a new agreement from you.
+5.5 No subscription. The Founding Charge is a one-time payment. It does not renew, and AdForge will not charge your payment method again without a new agreement from you. Before the Founding Charge is made you can cancel at any time by pressing Remove my card in the Service or by emailing hello@adforge.media, and you will not be charged.
 
 5.6 No refunds. All payments are final. Except where required by law, the Founding Charge and any other payment made to AdForge are non-refundable once charged, in whole or in part, including where you do not use all of the Ads included in a Monthly period.
 
-5.7 Changing or removing your payment method. To change or remove your payment method, or to ask any question about a charge, contact us at hello@adforge.media. If your payment method is removed before the Founding Charge is made, you will not be charged the Founding Charge, and your benefits under the Founding Shop Offer will end.
+5.7 Changing or removing your payment method. To remove your payment method, press Remove my card in the account menu of the Service, or email hello@adforge.media. To change it, or to ask any question about a charge, contact us at hello@adforge.media. If your payment method is removed before the Founding Charge is made, you will not be charged the Founding Charge, and your benefits under the Founding Shop Offer will end.
 
 5.8 Accounts opened on or after Launch Day. On or after Launch Day, the price shown in the Service at the time of purchase is charged at the time of purchase and pays for one Monthly period beginning on that date. Sections 5.5 and 5.6 apply to that payment.
 

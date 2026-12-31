@@ -52,13 +52,15 @@ type Removal = { kind: "session" | "folder" | "folder-and-sessions"; id: string 
  * or a folder is filed by that menu or by dragging it onto a folder, and taken out the same
  * ways; a closed folder held under a drag opens. Staff
  * also see other owners' chats, under each owner's email, below their own. At the foot, the
- * signed-in email and a menu to sign out, and for staff to invite someone; above it, for a
+ * signed-in email and a menu to sign out, for a shop with a card on file to remove it, and for
+ * staff to invite someone; above it, for a
  * limited account, the free-ads meter; under it, Set a password while a shop's own link's
  * account has none. */
 export function SessionList({
   account,
   meter,
   onSetPassword,
+  onRemoveCard,
   onSignOut,
   onInvite,
   onPeople,
@@ -89,6 +91,8 @@ export function SessionList({
   meter?: ReactNode;
   /** Opens "Set a password", for a shop's own link's account that has none (ticket #2026). */
   onSetPassword?: () => void;
+  /** Opens "Remove my card", for a shop whose card is on file and not charged. */
+  onRemoveCard?: () => void;
   onSignOut: () => void;
   /** Staff only: opens the invite dialog. */
   onInvite?: () => void;
@@ -755,6 +759,9 @@ export function SessionList({
       return [
         ...forStaff,
         ...(forStaff.length > 0 ? [{ kind: "separator" as const }] : []),
+        ...(onRemoveCard
+          ? [{ kind: "item" as const, label: "Remove my card", onPick: onRemoveCard }]
+          : []),
         { kind: "item", label: "Sign out", onPick: onSignOut },
       ];
     }

@@ -3,8 +3,10 @@ import {
   ApiError,
   cardTotals,
   changeFreeAds,
+  chargeCard,
   chargePreview,
   chargeTheCards,
+  chargeWaitingCard,
   listPeople,
   listWaitingCards,
   payLinkFor,
@@ -97,11 +99,14 @@ function day(at: string): string {
   return new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
-/** A row's founding offer card in a few words (spec #1544). */
-export function cardLine(card: PaymentCard): string {
+/** A row's founding offer card in a few words (spec #1544). `price` is what it was charged. */
+export function cardLine(card: PaymentCard, price?: number): string {
   const brand = card.brand ? card.brand[0].toUpperCase() + card.brand.slice(1) : "Card";
   if (card.state === "on_file") return `Card on file · ${brand} ${card.last4} · ${day(card.at)}`;
-  if (card.state === "paid") return `Paid · ${day(card.at)}`;
+  if (card.state === "paid") {
+    const paid = price === undefined ? "Paid" : `Paid ${dollars(price)}`;
+    return [paid, ...(card.last4 ? [`${brand} ${card.last4}`] : []), day(card.at)].join(" · ");
+  }
   if (card.state === "failed")
     return card.reason ? `Payment failed · ${card.reason}` : "Payment failed";
   return "Card removed";
@@ -129,6 +134,40 @@ function dollars(amount: number): string {
 export function chargeQuestion(preview: ChargePreview): string {
   const cards = `${preview.cards} card${preview.cards === 1 ? "" : "s"}`;
   return `Charge ${cards}, ${dollars(preview.total_usd)} in all? Each is charged once, now.`;
+}
+
+/** The step behind a row's Charge: this one card, at once. */
+function ChargeConfirm({
+  who,
+  price,
+  busy,
+  onCharge,
+  onCancel,
+}: {
+  who: string;
+  price: number;
+  busy: boolean;
+  onCharge: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <>
+      <span className="people-confirm">
+        Charge {who} {dollars(price)} now?
+      </span>
+      <button
+        type="button"
+        className="text-button primary tap-area"
+        disabled={busy}
+        onClick={onCharge}
+      >
+        {busy ? "Charging..." : "Charge"}
+      </button>
+      <button type="button" className="text-button tap-area" disabled={busy} onClick={onCancel}>
+        Cancel
+      </button>
+    </>
+  );
 }
 
 /** The step behind a row's Change price: a price for this shop alone, or everyone's again. */
@@ -199,6 +238,8 @@ export function PeopleDialog({
   const [waitingNote, setWaitingNote] = useState<string | null>(null);
   // The row whose Remove card waits for its confirm.
   const [confirming, setConfirming] = useState<number | null>(null);
+  // The row whose Charge waits for its confirm: an account, or the email a card waits for.
+  const [charging, setCharging] = useState<number | string | null>(null);
   // The row whose Change price is open.
   const [pricing, setPricing] = useState<number | null>(null);
   const [notes, setNotes] = useState<Record<number, string>>({});
@@ -310,6 +351,50 @@ export function PeopleDialog({
       setError(e instanceof ApiError ? e.message : "That didn't go through. Try again.");
     } finally {
       setPressing(false);
+    }
+  }
+
+  // The confirm names the price as it is now, not as it was when the page opened.
+  async function askToChargeOne(row: Person | WaitingCard) {
+    if (adding !== null) return;
+    setAdding("id" in row ? row.id : -1);
+    setError(null);
+    try {
+      if ("id" in row) setPeople(await listPeople());
+      else setWaiting(await listWaitingCards());
+      setCharging("id" in row ? row.id : row.email);
+    } catch {
+      setError("Couldn't read the price it has now. Nothing was charged. Try again.");
+    } finally {
+      setAdding(null);
+    }
+  }
+
+  async function chargeOne(row: Person | WaitingCard, price: number) {
+    if (adding !== null) return;
+    setAdding("id" in row ? row.id : -1);
+    setError(null);
+    try {
+      if ("id" in row) {
+        const charged = await chargeCard(row.id, price);
+        setPeople((all) => all?.map((one) => (one.id === charged.id ? charged : one)) ?? all);
+        setNotes((all) => ({ ...all, [charged.id]: charged.detail ?? "" }));
+      } else {
+        const answer = await chargeWaitingCard(row.email, price);
+        setWaiting(answer.waiting);
+        setWaitingNote(answer.detail ?? null);
+      }
+      setCharging(null);
+      const [sums, left] = await Promise.all([
+        cardTotals().catch(() => totals),
+        chargePreview().catch(() => preview),
+      ]);
+      setTotals(sums);
+      setPreview(left);
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "That didn't go through. Try again.");
+    } finally {
+      setAdding(null);
     }
   }
 
@@ -468,13 +553,21 @@ export function PeopleDialog({
                   <span className="people-email">{row.email}</span>
                   <span className="people-numbers">No account yet</span>
                   <span className={`people-card people-card-${row.card.state}`}>
-                    {cardLine(row.card)}
+                    {cardLine(row.card, row.price)}
                   </span>
                 </div>
                 <div
-                  className={`people-row-actions${confirmingWaiting === row.email ? " people-row-confirm" : ""}`}
+                  className={`people-row-actions${confirmingWaiting === row.email || charging === row.email ? " people-row-confirm" : ""}`}
                 >
-                  {confirmingWaiting === row.email ? (
+                  {charging === row.email && row.card.state === "on_file" ? (
+                    <ChargeConfirm
+                      who={row.email}
+                      price={row.price}
+                      busy={adding !== null}
+                      onCharge={() => void chargeOne(row, row.price)}
+                      onCancel={() => setCharging(null)}
+                    />
+                  ) : confirmingWaiting === row.email ? (
                     <>
                       <span className="people-confirm">Remove this card? It won't be charged.</span>
                       <button
@@ -495,6 +588,16 @@ export function PeopleDialog({
                     </>
                   ) : (
                     <>
+                      {preview && row.card.state === "on_file" && (
+                        <button
+                          type="button"
+                          className="text-button tap-area"
+                          disabled={adding !== null || running}
+                          onClick={() => void askToChargeOne(row)}
+                        >
+                          Charge {dollars(row.price)}
+                        </button>
+                      )}
                       {(row.card.state === "on_file" || row.card.state === "failed") && (
                         <button
                           type="button"
@@ -539,7 +642,7 @@ export function PeopleDialog({
                   )}
                   {person.card && (
                     <span className={`people-card people-card-${person.card.state}`}>
-                      {cardLine(person.card)}
+                      {cardLine(person.card, person.price)}
                     </span>
                   )}
                   {priceLine(person) && <span className="people-numbers">{priceLine(person)}</span>}
@@ -553,7 +656,7 @@ export function PeopleDialog({
                   </button>
                 </div>
                 <div
-                  className={`people-row-actions${confirming === person.id || pricing === person.id ? " people-row-confirm" : ""}`}
+                  className={`people-row-actions${[confirming, pricing, charging].includes(person.id) ? " people-row-confirm" : ""}`}
                 >
                   {pricing === person.id ? (
                     <PriceForm
@@ -561,6 +664,16 @@ export function PeopleDialog({
                       busy={adding !== null}
                       onSave={(price) => void savePrice(person, price)}
                       onCancel={() => setPricing(null)}
+                    />
+                  ) : charging === person.id &&
+                    person.price !== undefined &&
+                    person.card?.state === "on_file" ? (
+                    <ChargeConfirm
+                      who={person.shop || person.email}
+                      price={person.price}
+                      busy={adding !== null}
+                      onCharge={() => void chargeOne(person, person.price!)}
+                      onCancel={() => setCharging(null)}
                     />
                   ) : confirming === person.id ? (
                     <>
@@ -583,6 +696,16 @@ export function PeopleDialog({
                     </>
                   ) : (
                     <>
+                      {person.price !== undefined && person.card?.state === "on_file" && (
+                        <button
+                          type="button"
+                          className="text-button tap-area"
+                          disabled={adding !== null || running}
+                          onClick={() => void askToChargeOne(person)}
+                        >
+                          Charge {dollars(person.price)}
+                        </button>
+                      )}
                       {(person.card?.state === "on_file" || person.card?.state === "failed") && (
                         <button
                           type="button"

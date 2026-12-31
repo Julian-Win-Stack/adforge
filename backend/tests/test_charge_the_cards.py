@@ -8,6 +8,7 @@ import threading
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any
 from urllib.parse import parse_qs
 
@@ -21,6 +22,7 @@ from django.utils import timezone
 from pytest_django import Settings
 
 from accounts import founding_offer, payments
+from accounts.api import _charge_note
 from accounts.models import Card, OfferSettings
 from accounts.tasks import charge_the_cards
 
@@ -248,6 +250,149 @@ def test_the_first_press_records_launch_and_later_presses_keep_it(
     assert first is not None
     assert _launched_at() == first
     assert api.get(CHARGE).json()["launched_at"] is not None
+
+
+# One shop's Charge button (ADR 0073).
+
+
+def _charge_card(staff: User, user: User, price: int = 20) -> Any:
+    url = f"/api/auth/people/{user.pk}/charge-card/"
+    return signed_in_client(staff).post(url, {"price": price}, format="json")
+
+
+@pytest.mark.usefixtures("offer_on")
+def test_one_shop_is_charged_its_price_before_launch_and_nobody_else(
+    stripe: ChargingStripe, staff: User
+) -> None:
+    user = _shop(1)
+    _card_on_file(user, price=12)
+    _card_on_file(_shop(2))
+    assert _charge_card(user, user).status_code == 403
+
+    # The $20 staff confirmed isn't its price any more: nothing is charged.
+    stale = _charge_card(staff, user).json()
+    assert (stale["card"]["state"], stale["price"]) == ("on_file", 12)
+    assert "price changed" in stale["detail"]
+    assert stripe.charges == []
+
+    row = _charge_card(staff, user, 12).json()
+
+    assert (row["card"]["state"], row["price"]) == ("paid", 12)
+    assert "detail" not in row
+    assert [charge["dollars"] for charge in stripe.charges] == [12]
+    month = founding_offer.month(user)
+    assert month is not None and month.kind == "paid"
+    assert [sent.subject for sent in mail.outbox if sent.to == ["shop1@shop.test"]] == [
+        "Your AdForge receipt"
+    ]
+    # Everyone else is still offered to add a card for later, not to pay today.
+    assert _launched_at() is None
+
+    assert _charge_card(staff, user, 12).json()["card"]["state"] == "paid"
+    assert len(stripe.charges) == 1
+
+
+@pytest.mark.usefixtures("offer_on")
+def test_one_shops_failed_charge_ends_as_a_launch_day_one_does(
+    stripe: ChargingStripe, staff: User
+) -> None:
+    user = _shop(1)
+    stripe.declines[_card_on_file(user).payment_method_id] = "Your card was declined."
+
+    row = _charge_card(staff, user).json()
+
+    assert (row["card"]["state"], row["card"]["reason"]) == ("failed", "Your card was declined.")
+    offer = founding_offer.offer_for(user)
+    assert offer is not None and offer["kind"] == "retry"
+    assert [sent.subject for sent in mail.outbox if sent.to == ["shop1@shop.test"]] == [
+        "We couldn't charge your card"
+    ]
+
+
+@pytest.mark.usefixtures("offer_on")
+def test_one_shops_charge_stripe_never_got_leaves_the_card_on_file_and_says_so(
+    stripe: ChargingStripe, staff: User
+) -> None:
+    user = _shop(1)
+    stripe.unreachable.add(_card_on_file(user).payment_method_id)
+
+    row = _charge_card(staff, user).json()
+
+    assert row["card"]["state"] == "on_file"
+    assert "Press Charge again" in row["detail"]
+
+
+@pytest.mark.usefixtures("offer_on")
+@pytest.mark.parametrize("by_shop", [True, False])
+def test_a_card_charged_with_a_lost_answer_is_paid_when_it_is_removed(
+    stripe: ChargingStripe, staff: User, by_shop: bool
+) -> None:
+    user = _shop(1)
+    card = _card_on_file(user)
+    stripe.answer_lost.add(card.payment_method_id)
+    assert _charge_card(staff, user).json()["card"]["state"] == "on_file"
+    founding_offer.set_price(user, 12, staff)
+
+    if by_shop:
+        assert signed_in_client(user).post("/api/auth/card/remove/").status_code == 409
+    else:
+        url = f"/api/auth/people/{user.pk}/remove-card/"
+        assert "already charged" in signed_in_client(staff).post(url).json()["detail"]
+
+    card.refresh_from_db()
+    assert (card.removed_at, card.payment_id, card.price) == (None, "pi_1", 20)
+    month = founding_offer.month(user)
+    assert month is not None and month.kind == "paid"
+    assert stripe.removed == []
+    assert [sent.subject for sent in mail.outbox] == ["Your AdForge receipt"]
+
+
+@pytest.mark.usefixtures("offer_on")
+def test_a_card_removed_while_stripe_cant_say_if_it_was_charged_has_staff_look(
+    stripe: ChargingStripe, staff: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def down(**_: Any) -> None:
+        raise payments.StripeFailed("Stripe is down")
+
+    user = _shop(1)
+    card = _card_on_file(user)
+    monkeypatch.setattr(payments, "paid_charge", down)
+
+    assert signed_in_client(user).post("/api/auth/card/remove/").status_code == 200
+
+    card.refresh_from_db()
+    assert card.removed_at is not None
+    [told] = mail.outbox
+    assert "look for a payment" in told.body
+
+
+def test_a_press_while_another_is_charging_says_so() -> None:
+    assert "being charged already" in str(_charge_note(None, "on_file"))
+    assert _charge_note(None, "paid") == {}
+
+
+@pytest.mark.usefixtures("offer_on")
+def test_a_card_a_shop_removes_and_adds_again_goes_on_with_its_month(staff: User) -> None:
+    now = timezone.now()
+    day = timedelta(days=1)
+    user = _shop(1)
+    # Off and on again within its first month, by the shop itself.
+    _card_on_file(user, saved_at=now - 25 * day, removed_at=now - 24 * day, removed_by=user)
+    _card_on_file(user, saved_at=now - 23 * day, removed_at=now - 22 * day, removed_by=user)
+    live = _card_on_file(user, saved_at=now - 21 * day)
+
+    month = founding_offer.month(user, now)
+
+    assert month is not None and month.starts_at == now - 25 * day
+    assert founding_offer.ads_begun(user, now) == 30
+    # Its second month begins as if the card had never been off.
+    assert founding_offer.ads_begun(user, now + 6 * day) == 60
+    # A card staff took off, and one added after its month ended, start a month of their own.
+    Card.objects.exclude(pk=live.pk).update(removed_by=staff)
+    assert founding_offer.ads_begun(user, now) == 90
+    Card.objects.exclude(pk=live.pk).update(removed_by=user)
+    Card.objects.filter(pk=live.pk).update(saved_at=now + 10 * day)
+    assert founding_offer.ads_begun(user, now + 11 * day) == 60
 
 
 # Never twice.

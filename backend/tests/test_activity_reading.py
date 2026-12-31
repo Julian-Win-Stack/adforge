@@ -587,6 +587,15 @@ def a_shop_that_did_everything() -> User:
     return owner
 
 
+def test_a_card_its_shop_took_off_is_told_apart_from_one_staff_did() -> None:
+    owner = a_shop_that_did_everything()
+    Card.objects.filter(user=owner).update(removed_by=owner)
+
+    [removed] = by_kind(timeline.person_timeline(owner)["rows"])["card_removed"]
+
+    assert (removed["by"], removed["label"]) == ("owner", "Removed its card")
+
+
 def by_kind(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
     found: dict[str, list[dict[str, Any]]] = {}
     for one in rows:

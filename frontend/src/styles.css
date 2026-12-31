@@ -7691,6 +7691,19 @@ button.watch-question-choice:hover:not(:disabled) {
   overflow-wrap: anywhere;
 }
 
+.remove-my-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+  margin-top: 14px;
+}
+
+.remove-my-card-actions .gate-button {
+  margin-top: 0;
+  padding: 0 22px;
+}
+
 .invite-link-row {
   display: flex;
   gap: 8px;
@@ -8196,6 +8209,9 @@ button.watch-question-choice:hover:not(:disabled) {
 /* Staff's People list: one row per account, those that asked for more ads first. */
 .people-dialog {
   width: min(560px, 100%);
+  /* Two long lists, waiting cards and accounts, scroll inside the window. */
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
 }
 
 .people-list {
@@ -12125,6 +12141,10 @@ button.shop-words-chip {
 
 .people-row-actions {
   display: flex;
+  --tap-room-x: 4px;
+  --tap-room-y: 4px;
+  /* A row with every button takes a second line, instead of running out of the window. */
+  max-width: 100%;
   margin-left: auto;
   flex-shrink: 0;
   flex-wrap: wrap;

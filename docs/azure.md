@@ -114,14 +114,15 @@ Run it before turning on the preview mark on the Offer page: until an older ad h
 
 ## Offer words saved on a machine
 
-The offer box, the line once a card is saved and the Terms are texts saved on each machine, so a deploy doesn't change them. Two commands put a newer wording there. Both print what would change and save it only with `--apply`; on live, only on the owner's word:
+The offer box, the line once a card is saved and the Terms are texts saved on each machine, so a deploy doesn't change them. Three commands put a newer wording there. Each prints what would change and saves it only with `--apply`; on live, only on the owner's word:
 
 ```bash
 docker compose -f deploy/compose.yml exec -T backend python manage.py say_charged_once   # charged once, no renewal, downloading needs a card
 docker compose -f deploy/compose.yml exec -T backend python manage.py say_unlimited      # "unlimited" instead of the monthly number
+docker compose -f deploy/compose.yml exec -T backend python manage.py say_fourteen_days   # nothing charged for at least 14 days, Remove my card; also in "How I write to shops"
 ```
 
-`say_unlimited` leaves a text staff reworded as it is and names it under "Left alone": change those by hand on the Offer page.
+`say_charged_once` is older than `say_fourteen_days` and refuses once its words are there. `say_unlimited` and `say_fourteen_days` leave a text staff reworded as it is and name it under "Left alone": change those by hand on the Offer page. `say_fourteen_days` also has the waiting emails of a changed box written again, but for those Julian edited.
 
 ## Moving chats between deployments
 
