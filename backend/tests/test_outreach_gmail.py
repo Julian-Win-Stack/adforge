@@ -24,9 +24,10 @@ from django.test import Client
 from django.utils import timezone
 from pytest_django import Settings as SettingsWrapper
 
-from outreach import gmail, gmail_follower, mailboxes, tasks
+from chat.models import Session
+from outreach import chats, gmail, gmail_follower, mailboxes, tasks
 from outreach.errors import MailboxDown, NotSent
-from outreach.models import Mailbox, OutreachMessage, OutreachThread
+from outreach.models import Mailbox, OutreachMessage, OutreachThread, SideThread
 from tests import fake_gmail
 from tests.conftest import signed_in_client
 from tests.fake_gmail import ADDRESS, PASSWORD, FakeGmail
@@ -264,7 +265,7 @@ def test_threads_missed_by_the_old_search_come_in_without_connecting_again(
         mailbox.refresh_from_db()
         mailboxes.check(mailbox)
     assert OutreachThread.objects.count() == 2
-    searches = [one for one in fake.commands if "X-GM-RAW" in one]
+    searches = [one for one in fake.commands if "in:sent" in one]
     assert ["after:" in one for one in searches] == [False, True]
     # The old email doesn't bring back the name he had then.
     assert mailbox.sender_name == "Julian"
@@ -727,6 +728,182 @@ def test_an_answer_can_be_to_an_older_email_once_the_thread_is_read_anew(
     fake.stuck = {5}
     with pytest.raises(MailboxDown):
         mailboxes.refresh(thread)
+
+
+# --- Replies in a Gmail thread of their own ---
+
+SIDE = 0x18F0A1B2C3D4FFFF
+
+
+def sides() -> list[str]:
+    """The emails taken in from other Gmail threads than the followed ones."""
+    kept = OutreachMessage.objects.exclude(side_thread=None)
+    return list(kept.values_list("text", flat=True))
+
+
+@pytest.mark.django_db
+def test_a_reply_in_a_thread_of_its_own_joins_and_is_answered_there(fake: FakeGmail) -> None:
+    fake.put(THREAD, ME, SHOP, FIRST)
+    fake.put(1, "Friend <friend@mail.example>", ADDRESS, "Your video ad", subject="Blue lamp")
+    # Another person at the shop's own site.
+    helpdesk = "Maria <maria@help.bluelamps.example>"
+    fake.put(SIDE, helpdesk, ADDRESS, "Yes please", subject="Re: Re: BLUE  lamp | Ref# 7")
+    mailbox = an_account()
+    mailboxes.check(mailbox)
+
+    thread = OutreachThread.objects.get()
+    assert [text for _, text, _ in words()][1:] == ["Yes please"] == sides()
+    assert 2 not in fake.opened
+    # Where "Open thread" leads, and a chat named with that link is this shop's too.
+    assert thread.open_url == gmail.open_url(ADDRESS, str(SIDE))
+    session = Session.objects.create(name=thread.open_url)
+    assert chats.Shops().of(session).thread == thread.pk
+    assert chats.for_shop([thread], chats.Shops()) == session
+
+    mailboxes.reply(thread, "Here it is")
+    mail = message_from_bytes(fake.mails[-1].raw)
+    assert (mail["To"], mail["Subject"]) == (
+        "maria@help.bluelamps.example",
+        "Re: BLUE lamp | Ref# 7",
+    )
+    assert (mail["In-Reply-To"], mail["References"]) == ("<3@mail.example>", "<3@mail.example>")
+    assert fake.mails[-1].thread == SIDE
+
+    # The thread is followed from now on, Julian's own emails in it too.
+    fake.put(SIDE, ME, SHOP, "By hand", subject="Re: Blue lamp")
+    fake.put(SIDE, SHOP, ADDRESS, "Thanks", subject="Re: Blue lamp")
+    mailboxes.check(mailbox)
+    assert set(sides()) == {"Yes please", "Here it is", "By hand", "Thanks"}
+
+
+@pytest.mark.django_db
+def test_a_shops_newsletter_is_not_kept_and_is_opened_once(fake: FakeGmail) -> None:
+    fake.put(1, SHOP, ADDRESS, "Before we wrote", subject="Blue lamp")
+    fake.put(THREAD, ME, SHOP, FIRST)
+    fake.put(2, SHOP, ADDRESS, "All lamps 30% off", subject="Big sale")
+    # Its own subject is too short to say anything within another word.
+    fake.put(3, ME, "a@ohm.example", FIRST, subject="Re")
+    fake.put(4, "a@ohm.example", ADDRESS, "New resistors", subject="Fresh stock")
+    mailbox = an_account()
+    with gmail.Inbox(ADDRESS, PASSWORD) as inbox:
+        gmail.take_in_new(mailbox, inbox)
+        inbox.tried_again_at = None
+        gmail.take_in_new(mailbox, inbox)
+    assert (fake.opened.count(3), fake.opened.count(5)) == (1, 1)
+    assert (sides(), OutreachMessage.objects.count()) == ([], 2)
+
+
+@pytest.mark.django_db
+def test_the_search_looks_at_all_mail_once_then_every_ten_minutes_at_the_last_days(
+    fake: FakeGmail,
+) -> None:
+    fake.put(THREAD, ME, SHOP, FIRST).at -= timedelta(days=30)
+    fake.put(SIDE, SHOP, ADDRESS, "Yes", subject="Re: Blue lamp").at -= timedelta(days=20)
+    mailbox = an_account()
+    with gmail.Inbox(ADDRESS, PASSWORD) as inbox:
+        gmail.take_in_new(mailbox, inbox)
+        assert sides() == ["Yes"]
+        gmail.take_in_new(mailbox, inbox)
+        inbox.tried_again_at = None
+        gmail.take_in_new(mailbox, inbox)
+    asked = [int(one.rpartition("after:")[2][:-1]) for one in fake.commands if "{from:" in one]
+    # From shortly before the last search on, once there was one.
+    first = int(fake.mails[0].at.timestamp())
+    assert len(asked) == 2 and asked[0] == first < asked[1]
+
+
+@pytest.mark.django_db
+def test_nothing_goes_out_before_a_reply_elsewhere_was_looked_for(fake: FakeGmail) -> None:
+    fake.put(THREAD, ME, SHOP, FIRST)
+    mailboxes.check(an_account())
+    thread = OutreachThread.objects.get()
+    fake.put(SIDE, SHOP, ADDRESS, "No, thanks", subject="Re: Blue lamp")
+    mailboxes.refresh(thread)
+    assert sides() == ["No, thanks"]
+    # One that can't be read may be a no: whoever asks must know. It comes in later.
+    fake.put(SIDE + 1, SHOP, ADDRESS, "Really no", subject="Re: Blue lamp")
+    fake.stuck = {3}
+    with pytest.raises(MailboxDown):
+        mailboxes.refresh(thread)
+    fake.stuck = set()
+    mailboxes.check(thread.mailbox)
+    assert sides() == ["No, thanks", "Really no"]
+    assert not thread.mailbox.to_retry.exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("wrote_to", "sender", "joins"),
+    [
+        ("shop@gmail.com", "shop@gmail.com", True),
+        ("shop@gmail.com", "someone@gmail.com", False),
+        ("shop@yahoo.ca", "someone@yahoo.ca", False),
+    ],
+)
+def test_on_a_public_mail_service_only_the_shops_own_address_counts(
+    fake: FakeGmail, wrote_to: str, sender: str, joins: bool
+) -> None:
+    fake.put(THREAD, ME, wrote_to, FIRST)
+    fake.put(SIDE, sender, ADDRESS, "Yes", subject="Re: Blue lamp")
+    mailboxes.check(an_account())
+    assert sides() == (["Yes"] if joins else [])
+    assert (2 in fake.opened) is joins
+
+
+@pytest.mark.django_db
+def test_of_two_threads_with_a_shop_the_reply_joins_the_right_one(fake: FakeGmail) -> None:
+    fake.put(1, ME, SHOP, FIRST, subject="Blue lamp")
+    fake.put(2, ME, SHOP, "A video ad of your Red lamp", subject="Red lamp")
+    fake.put(11, SHOP, ADDRESS, "The blue one", subject="Re: Blue lamp")
+    fake.put(12, SHOP, ADDRESS, "> video ad\nThe last one", subject="Your ticket")
+    fake.put(3, ME, SHOP, "A video ad of your Green lamp", subject="Green lamp")
+    mailboxes.check(an_account())
+    joined = SideThread.objects.values_list("external_id", "thread__external_id")
+    assert dict(joined) == {"11": "1", "12": "2"}
+
+
+@pytest.mark.django_db
+def test_an_outreach_thread_not_followed_yet_is_no_side_thread(fake: FakeGmail) -> None:
+    fake.put(1, ME, SHOP, FIRST)
+    mailbox = an_account()
+    mailboxes.check(mailbox)
+    fake.put(2, ME, SHOP, FIRST)
+    fake.put(2, SHOP, ADDRESS, "Yes", subject="Re: Blue lamp")
+    mailboxes.refresh(OutreachThread.objects.get())
+    mailboxes.check(mailbox)
+    assert (OutreachThread.objects.count(), SideThread.objects.count()) == (2, 0)
+
+
+@pytest.mark.django_db
+def test_an_answer_never_goes_under_a_machines_email_in_a_thread_of_its_own(
+    fake: FakeGmail,
+) -> None:
+    fake.put(THREAD, ME, SHOP, FIRST)
+    fake.put(SIDE, "no-reply@bluelamps.example", ADDRESS, "We got it", subject="Re: Blue lamp")
+    mailboxes.check(an_account())
+    OutreachMessage.objects.filter(sender="shop").update(pile="machine")
+    mailboxes.reply(OutreachThread.objects.get(), "Hi")
+    mail = message_from_bytes(fake.mails[-1].raw)
+    assert (mail["To"], mail["In-Reply-To"]) == (SHOP, "<1@mail.example>")
+
+
+@pytest.mark.django_db
+def test_a_search_gmail_refuses_does_not_stop_the_rest(
+    fake: FakeGmail, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake.put(THREAD, ME, SHOP, FIRST)
+    mailbox = an_account()
+
+    def refuses(*_: Any) -> None:
+        raise gmail.GmailError("no")
+
+    monkeypatch.setattr(gmail, "_find_replies", refuses)
+    mailboxes.check(mailbox)
+    mailbox.refresh_from_db()
+    assert mailbox.last_checked_at is not None and mailbox.replies_searched_at is None
+    # A send is another matter: it waits.
+    with pytest.raises(MailboxDown):
+        mailboxes.refresh(OutreachThread.objects.get())
 
 
 def test_long_threads_keep_their_references_in_one_line() -> None:

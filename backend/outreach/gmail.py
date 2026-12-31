@@ -4,6 +4,8 @@ them over IMAP, and answering in them over SMTP.
 Only outreach threads are opened: those whose first email this account sent and says "video ad"
 or "video ads". Gmail's own search finds them; of every other email nothing but its thread's
 number is asked for, never its sender, subject or words. Nothing is marked read or changed.
+One more search asks Gmail for emails from the shops of those threads, as a shop's answer can sit
+in a Gmail thread of its own. What it finds is opened, and kept only when it is such an answer.
 
 The app password goes from Mailbox.app_password() straight into the sign-in. Gmail's errors
 are said again in our own words, so that no error or log line holds it."""
@@ -17,7 +19,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from email import message_from_bytes
 from email.charset import QP, Charset
 from email.errors import HeaderParseError
@@ -31,11 +33,13 @@ from urllib.parse import quote, urlsplit
 
 from django.conf import settings
 from django.db import InterfaceError, OperationalError, transaction
+from django.db.models import Max, Min
 from django.utils import timezone
 
+from .chats import own_sites
 from .errors import MailboxDown, NotSent
 from .instantly import email_text
-from .models import EmailToRetry, Mailbox, OutreachMessage, OutreachThread
+from .models import EmailToRetry, Mailbox, OutreachMessage, OutreachThread, SideThread
 from .sent import keep_sent
 from .shop_names import shop_domain, shop_name
 
@@ -55,6 +59,11 @@ _EMAIL_BYTES = 1_000_000
 _UIDS_A_CALL = 200
 # How long until the emails put aside are tried again.
 _RETRY_SECONDS = 600.0
+# How many shops one search for replies asks for.
+_SENDERS_A_SEARCH = 25
+# An address or a site that can stand in Gmail's search as it is.
+_SEARCHABLE = re.compile(r"[a-z0-9.!#$%&'*+/=?^_`|~@-]+")
+_RE = re.compile(r"^(?:\s*re\s*:)+\s*", re.IGNORECASE)
 # A References header is one line, and an email's line ends at 998 characters.
 _REFERENCES_LENGTH = 900
 
@@ -125,6 +134,8 @@ class Inbox:
     def __init__(self, address: str, password: str) -> None:
         # Threads found not to be outreach ones, so that they are looked at once.
         self.passed_over: set[str] = set()
+        # Emails from shops found to answer no thread, so that they are opened once.
+        self.no_replies: set[str] = set()
         self.numbering = 0
         self.tried_again_at: float | None = None
         self._gmail = _open_imap()
@@ -361,10 +372,14 @@ def refresh(thread: OutreachThread) -> None:
     still don't have all of it after that."""
     mailbox = thread.mailbox
     with Inbox(mailbox.address, mailbox.app_password()) as inbox:
-        uids = inbox.search("X-GM-THRID", thread.external_id)
-        for uid in uids:
-            _take_in(mailbox, inbox, uid, thread.external_id)
-        if mailbox.to_retry.filter(external_id__in=[_email_key(inbox, n) for n in uids]).exists():
+        its_shop = [one for one in _written_to(mailbox) if one.thread == thread]
+        keys = [_reply_key(inbox, uid) for uid in _find_replies(mailbox, inbox, its_shop)]
+        ids = [thread.external_id, *thread.side_threads.values_list("external_id", flat=True)]
+        for thread_id in ids:
+            for uid in inbox.search("X-GM-THRID", thread_id):
+                _take_in(mailbox, inbox, uid, thread_id)
+                keys.append(_email_key(inbox, uid))
+        if mailbox.to_retry.filter(external_id__in=keys).exists():
             raise GmailError("An email of the thread couldn't be read.")
 
 
@@ -380,10 +395,12 @@ def take_in_new(mailbox: Mailbox, inbox: Inbox) -> None:
         start = 1
     else:
         start = mailbox.next_uid
-    if inbox.tried_again_at is None or time.monotonic() - inbox.tried_again_at > _RETRY_SECONDS:
-        inbox.tried_again_at = time.monotonic()
+    now = time.monotonic()
+    slow_round = inbox.tried_again_at is None or now - inbox.tried_again_at > _RETRY_SECONDS
+    if slow_round:
+        inbox.tried_again_at = now
         _try_again(mailbox, inbox)
-    followed = set(mailbox.threads.values_list("external_id", flat=True))
+    followed = _followed(mailbox)
     if start < upcoming:
         for uid, thread_id in inbox.thread_ids(f"{start}:{upcoming - 1}").items():
             if thread_id in followed:
@@ -399,15 +416,44 @@ def take_in_new(mailbox: Mailbox, inbox: Inbox) -> None:
         if f"thread {thread_id}" in aside:
             continue
         # The first read of an account takes minutes: it stops when the account is removed.
-        if not Mailbox.objects.filter(
-            pk=mailbox.pk, app_password_encrypted=mailbox.app_password_encrypted
-        ).exists():
+        if not _still_connected(mailbox):
             return
         _follow(mailbox, inbox, thread_id, uids)
     mailbox.all_searched_at = mailbox.all_searched_at or started
     mailbox.last_checked_at = started
     mailbox.problem = ""
     mailbox.save(update_fields=["all_searched_at", "last_checked_at", "problem"])
+    if slow_round:
+        try:
+            _find_replies(mailbox, inbox, _written_to(mailbox))
+        except GmailError:
+            # All else is taken in by now, and goes on: the next round looks this far back again.
+            logger.error("Gmail's search for shops' replies failed for mailbox %s", mailbox.pk)
+        else:
+            if _still_connected(mailbox):
+                mailbox.replies_searched_at = started
+                mailbox.save(update_fields=["replies_searched_at"])
+
+
+def _still_connected(mailbox: Mailbox) -> bool:
+    return Mailbox.objects.filter(
+        pk=mailbox.pk, app_password_encrypted=mailbox.app_password_encrypted
+    ).exists()
+
+
+def _followed(mailbox: Mailbox) -> set[str]:
+    """The Gmail threads whose emails are taken in."""
+    return {
+        *mailbox.threads.values_list("external_id", flat=True),
+        *mailbox.side_threads.values_list("external_id", flat=True),
+    }
+
+
+def _is_followed(mailbox: Mailbox, thread_id: str) -> bool:
+    return (
+        mailbox.threads.filter(external_id=thread_id).exists()
+        or mailbox.side_threads.filter(external_id=thread_id).exists()
+    )
 
 
 def _done(mailbox: Mailbox, what: str, work: Callable[[], None]) -> None:
@@ -437,7 +483,9 @@ def _take_in(mailbox: Mailbox, inbox: Inbox, uid: int, thread_id: str) -> None:
 
     def work() -> None:
         if email := inbox.email(uid):
-            _keep(mailbox, mailbox.threads.get(external_id=thread_id), email)
+            side = mailbox.side_threads.filter(external_id=thread_id).first()
+            thread = side.thread if side else mailbox.threads.get(external_id=thread_id)
+            _keep(mailbox, thread, email, side)
 
     _done(mailbox, _email_key(inbox, uid), work)
 
@@ -454,6 +502,8 @@ def _try_again(mailbox: Mailbox, inbox: Inbox) -> None:
         if int(numbering) != inbox.numbering or thread_id is None:
             # Gmail numbered its mail anew, and all of it is read again; or the email is gone.
             aside.delete()
+        elif kind == "reply":
+            _take_in_reply(mailbox, inbox, int(uid), thread_id, _written_to(mailbox))
         else:
             _take_in(mailbox, inbox, int(uid), thread_id)
 
@@ -533,6 +583,151 @@ def _begin(mailbox: Mailbox, inbox: Inbox, thread_id: str, first: Email, later: 
     return True
 
 
+# --- Replies outside their thread ---
+
+
+@dataclass(frozen=True)
+class _WrittenTo:
+    """A followed thread, and who its shop writes from: addresses, and sites that are its own."""
+
+    thread: OutreachThread
+    since: datetime
+    senders: frozenset[str]
+
+    def wrote(self, address: str) -> bool:
+        names = address.rpartition("@")[2].split(".")
+        sites = {".".join(names[start:]) for start in range(len(names))}
+        return not self.senders.isdisjoint({address, *sites})
+
+
+def _written_to(mailbox: Mailbox) -> list[_WrittenTo]:
+    """The threads whose shop may still answer, the oldest first."""
+    answers: dict[int, set[str]] = {}
+    for pk, address in OutreachMessage.objects.filter(thread__mailbox=mailbox).values_list(
+        "thread_id", "answer_to"
+    ):
+        if address:
+            answers.setdefault(pk, set()).add(address.lower())
+    threads = mailbox.threads.filter(never_write=False).annotate(since=Min("messages__at"))
+    found = []
+    for thread in threads.exclude(since=None).order_by("since"):
+        # Anyone can write from a public mail service: there, only the shop's own address counts.
+        senders = own_sites(thread.website, thread.shop_email) or {thread.shop_email.lower()}
+        senders |= answers.get(thread.pk, set())
+        found.append(_WrittenTo(thread, thread.since, frozenset(senders)))
+    return found
+
+
+def _find_replies(mailbox: Mailbox, inbox: Inbox, shops: list[_WrittenTo]) -> list[int]:
+    """Look for emails of these shops in Gmail threads that aren't followed, and take in those
+    that answer us. The emails looked at: since shortly before the last search, or since we first
+    wrote to the shop when there was none."""
+    searched = mailbox.replies_searched_at
+    asked: dict[str, datetime] = {}
+    for shop in shops:
+        for sender in sorted(shop.senders):
+            if _SEARCHABLE.fullmatch(sender):
+                asked.setdefault(sender, shop.since)
+    everyone = _written_to(mailbox)
+    looked_at = []
+    for some in batched(asked.items(), _SENDERS_A_SEARCH, strict=False):
+        if not _still_connected(mailbox):
+            break
+        since = min(at for _, at in some)
+        if searched:
+            since = max(since, searched - _LOOK_BACK)
+        senders = " ".join(f"from:{sender}" for sender, _ in some)
+        uids = inbox.search("X-GM-RAW", f'"{{{senders}}} after:{int(since.timestamp())}"')
+        for part in batched(uids, _UIDS_A_CALL, strict=False):
+            for uid, thread_id in inbox.thread_ids(",".join(map(str, part))).items():
+                if _email_key(inbox, uid) in inbox.no_replies or _is_followed(mailbox, thread_id):
+                    continue
+                looked_at.append(uid)
+                _take_in_reply(mailbox, inbox, uid, thread_id, everyone)
+    return looked_at
+
+
+def _reply_key(inbox: Inbox, uid: int) -> str:
+    return f"reply {inbox.numbering}:{uid}"
+
+
+def _take_in_reply(
+    mailbox: Mailbox, inbox: Inbox, uid: int, thread_id: str, shops: list[_WrittenTo]
+) -> None:
+    """Take in the whole Gmail thread of this email, if the email answers one of our threads."""
+
+    def work() -> None:
+        email = inbox.email(uid)
+        thread = _answered(mailbox, email, shops) if email else None
+        if email is None or thread is None or _begins_outreach(inbox, uids[0]):
+            inbox.no_replies.add(_email_key(inbox, uid))
+            return
+        SideThread.objects.get_or_create(
+            mailbox=mailbox,
+            external_id=thread_id,
+            defaults={"thread": thread, "subject": email.subject[:998]},
+        )
+        # All in the same go, so that a check cut short loses none.
+        for one in uids:
+            EmailToRetry.objects.get_or_create(mailbox=mailbox, external_id=_email_key(inbox, one))
+        later.extend(uids)
+
+    later: list[int] = []
+    if _is_followed(mailbox, thread_id):
+        # The last email looked at brought it in, or it was followed since it was put aside.
+        EmailToRetry.objects.filter(mailbox=mailbox, external_id=_reply_key(inbox, uid)).delete()
+        return
+    uids = inbox.search("X-GM-THRID", thread_id) or [uid]
+    _done(mailbox, _reply_key(inbox, uid), work)
+    for one in later:
+        _take_in(mailbox, inbox, one, thread_id)
+
+
+def _answered(mailbox: Mailbox, email: Email, shops: list[_WrittenTo]) -> OutreachThread | None:
+    """The thread this email answers. A shop's newsletter answers none: an answer has a thread's
+    subject, or says what our first email does. Of several threads with the shop, one with the
+    email's subject goes first, then the one Julian wrote in last before the email came."""
+    if email.was_sent or email.from_address == mailbox.address.lower():
+        return None
+    subject = _bare(email.subject)
+    says_it = _SAYS_IT.search(" ".join(email.text.lower().split()))
+    fits: dict[int, tuple[bool, OutreachThread]] = {}
+    for shop in shops:
+        if shop.wrote(email.from_address) and shop.since < email.at:
+            ours = _bare(shop.thread.subject)
+            same = bool(ours) and f" {ours} " in f" {subject} "
+            if same or says_it:
+                fits[shop.thread.pk] = same, shop.thread
+    if not fits:
+        return None
+    wrote = dict(
+        OutreachMessage.objects.filter(
+            thread__in=fits, sender=OutreachMessage.Sender.JULIAN, at__lt=email.at
+        )
+        .values_list("thread")
+        .annotate(Max("at"))
+    )
+    never = datetime.min.replace(tzinfo=UTC)
+    return max(fits.values(), key=lambda fit: (fit[0], wrote.get(fit[1].pk, never)))[1]
+
+
+def _bare(subject: str) -> str:
+    """A subject's words alone, without the "Re:" before them."""
+    return " ".join(re.findall(r"\w+", _RE.sub("", subject).casefold()))
+
+
+def _begins_outreach(inbox: Inbox, uid: int) -> bool:
+    """Whether this email is a first one of ours that _follow is about to find: its thread is an
+    outreach thread of its own."""
+    first = inbox.email(uid)
+    if first is None or not first.was_sent or inbox.is_answer(uid):
+        return False
+    return bool(_SAYS_IT.search(" ".join(f"{first.subject} {first.text}".lower().split())))
+
+
+# --- What a thread's emails say ---
+
+
 def open_url(address: str, thread_id: str) -> str:
     """The thread's page in Gmail, in the right account. Julian names a shop's chat with the
     same address, and that is how the two are matched: keep its shape."""
@@ -550,8 +745,10 @@ def product_name(text: str) -> str:
     return " ".join(found[1].split()).strip("\"'“”‘’*,;: ") if found else ""
 
 
-def _keep(mailbox: Mailbox, thread: OutreachThread, email: Email) -> None:
-    """Keep an email of a followed thread, once."""
+def _keep(
+    mailbox: Mailbox, thread: OutreachThread, email: Email, side: SideThread | None = None
+) -> None:
+    """Keep an email of a followed thread, once. `side`: the other Gmail thread it sits in."""
     ours = (mailbox.address.lower(), thread.inbox.lower())
     # An account can send from other addresses too: Gmail's own mark tells those.
     if email.was_sent or email.from_address in ours:
@@ -566,6 +763,7 @@ def _keep(mailbox: Mailbox, thread: OutreachThread, email: Email) -> None:
                 "sender": OutreachMessage.Sender.JULIAN,
                 "text": email.text,
                 "at": email.at,
+                "side_thread": side,
             },
         )
         return
@@ -575,7 +773,7 @@ def _keep(mailbox: Mailbox, thread: OutreachThread, email: Email) -> None:
     if from_a_person and not from_shop.exclude(answer_to="").exists():
         thread.shop_name = shop_name(email.from_name, thread.shop_email, thread.website)[:200]
         thread.save(update_fields=["shop_name"])
-    OutreachMessage.objects.get_or_create(
+    kept, is_new = OutreachMessage.objects.get_or_create(
         thread=thread,
         external_id=email.id,
         defaults={
@@ -584,8 +782,13 @@ def _keep(mailbox: Mailbox, thread: OutreachThread, email: Email) -> None:
             "at": email.at,
             "pile": OutreachThread.Pile.NOT_SORTED,
             "answer_to": (email.reply_to or email.from_address)[:254] if from_a_person else "",
+            "side_thread": side,
         },
     )
+    if is_new and from_shop.last() == kept:
+        holds_it = side.external_id if side else thread.external_id
+        thread.open_url = open_url(mailbox.address, holds_it)
+        thread.save(update_fields=["open_url"])
 
 
 # --- Answering ---
@@ -595,7 +798,8 @@ def reply(thread: OutreachThread, text: str, to: OutreachMessage | None = None) 
     """Send this text as Julian's reply to the email `to`, the shop's newest without one, from
     the thread's account. Gmail puts it in Sent by itself. Never tried twice by itself: a
     second try could be a second email."""
-    mail = _written(thread, text, to)
+    answered = _to_answer(thread, to)
+    mail = _written(thread, text, answered)
     server = _open_smtp(thread.mailbox)
     try:
         server.send_message(mail)
@@ -611,7 +815,7 @@ def reply(thread: OutreachThread, text: str, to: OutreachMessage | None = None) 
         raise NotSent("Gmail didn't say if the email went.", may_have_gone=True) from None
     finally:
         server.close()
-    return keep_sent(thread, mail["Message-ID"], text, timezone.now())
+    return keep_sent(thread, mail["Message-ID"], text, timezone.now(), answered.side_thread)
 
 
 def sent_since(thread: OutreachThread, since: datetime) -> tuple[int, int]:
@@ -623,20 +827,35 @@ def sent_since(thread: OutreachThread, since: datetime) -> tuple[int, int]:
     return sent, sent
 
 
-def _written(thread: OutreachThread, text: str, to: OutreachMessage | None) -> MIMEText:
-    emails = list(thread.messages.all())
-    if not emails:
-        raise NotSent("This thread has no email to answer.", may_have_gone=False)
+def _to_answer(thread: OutreachThread, to: OutreachMessage | None) -> OutreachMessage:
+    """The email an answer goes out under: `to`, else the shop's newest from a person, else the
+    newest. A helpdesk's "we got your email" in a thread of its own is never that one."""
+    if to:
+        return to
+    emails = list(thread.messages.select_related("side_thread"))
     from_people = [
         one for one in emails if one.answer_to and one.pile != OutreachThread.Pile.MACHINE
     ]
-    answered = to or (from_people[-1] if from_people else emails[-1])
+    others = [
+        one
+        for one in emails
+        if one.side_thread is None or one.sender == OutreachMessage.Sender.JULIAN
+    ]
+    if not others and not from_people:
+        raise NotSent("This thread has no email to answer.", may_have_gone=False)
+    return (from_people or others)[-1]
+
+
+def _written(thread: OutreachThread, text: str, answered: OutreachMessage) -> MIMEText:
+    side = answered.side_thread
+    # Another Gmail thread's emails among the references could pull the answer into that one.
+    emails = list(thread.messages.filter(side_thread=side))
     letters = Charset("utf-8")
     letters.body_encoding = QP
     mail = MIMEText(text, "plain", letters)  # type: ignore[arg-type]  # typeshed says str only
     mail["From"] = formataddr((thread.mailbox.sender_name, thread.inbox))
     mail["To"] = answered.answer_to or thread.shop_email
-    subject = thread.subject
+    subject = _RE.sub("", side.subject) if side else thread.subject
     if not subject.lower().startswith("re:"):
         subject = f"Re: {subject}"
     mail["Subject"] = subject if subject.isascii() else Header(subject, "utf-8").encode()

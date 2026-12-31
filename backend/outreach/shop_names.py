@@ -6,7 +6,18 @@ import re
 PUBLIC_MAIL_DOMAINS = frozenset(
     "gmail.com googlemail.com yahoo.com yahoo.co.uk ymail.com hotmail.com hotmail.co.uk "
     "outlook.com live.com msn.com aol.com icloud.com me.com mac.com proton.me protonmail.com "
-    "gmx.com gmx.de mail.com zoho.com naver.com qq.com 163.com 126.com yandex.com".split()
+    "gmx.com gmx.de mail.com zoho.com naver.com qq.com 163.com 126.com yandex.com "
+    "yahoo.ca yahoo.com.au yahoo.co.nz yahoo.co.in yahoo.in yahoo.fr yahoo.de yahoo.it yahoo.es "
+    "yahoo.co.jp rocketmail.com hotmail.ca hotmail.com.au hotmail.fr hotmail.de hotmail.it "
+    "hotmail.es hotmail.co.nz outlook.com.au outlook.fr outlook.de outlook.es outlook.it "
+    "live.ca live.co.uk live.com.au live.fr live.nl live.de pm.me gmx.net gmx.at gmx.ch gmx.co.uk "
+    "web.de t-online.de freenet.de orange.fr wanadoo.fr free.fr sfr.fr laposte.net libero.it "
+    "virgilio.it telenet.be skynet.be ziggo.nl kpnmail.nl btinternet.com btopenworld.com sky.com "
+    "talktalk.net virginmedia.com ntlworld.com blueyonder.co.uk comcast.net att.net verizon.net "
+    "sbcglobal.net bellsouth.net cox.net charter.net earthlink.net optonline.net frontier.com "
+    "rogers.com shaw.ca telus.net sympatico.ca bell.net videotron.ca bigpond.com bigpond.net.au "
+    "optusnet.com.au iinet.net.au xtra.co.nz fastmail.com hey.com duck.com tutanota.com "
+    "privaterelay.appleid.com rediffmail.com mail.ru yandex.ru hanmail.net daum.net".split()
 )
 
 # Many shops share these sites, whatever the ending or what stands before the name: a page
@@ -26,6 +37,8 @@ _SHOP_BUILDERS = frozenset(
 
 def is_shared_site(site: str) -> bool:
     """Whether this site ("etsy.com") is home to many shops, so it stands for none."""
+    if site in PUBLIC_MAIL_DOMAINS:
+        return True
     return site in _SHOP_BUILDERS or not _MARKETPLACES.isdisjoint(site.split(".")[:-1])
 
 
