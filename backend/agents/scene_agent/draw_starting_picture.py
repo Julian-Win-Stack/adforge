@@ -108,16 +108,17 @@ def refused_shop_models(window: SceneAgentRun, *, except_call: ToolCall | None =
         answer="cant",
         result__contains=_SHOP_MODEL_REFUSAL,
     )
-    direct = lifecycle._calls(window.agent_fix).filter(
-        scene_run=window,
-        tool=DRAW_PURPOSE,
-        pk__in=refused_everywhere(
-            ModelCall.objects.filter(purpose=DRAW_PURPOSE, tool_call__scene_run=window)
-        ).values("tool_call"),
+    refused = refused_everywhere(
+        ModelCall.objects.filter(
+            purpose=DRAW_PURPOSE,
+            tool_call__in=lifecycle._calls(window.agent_fix).filter(
+                scene_run=window, tool=DRAW_PURPOSE
+            ),
+        )
     )
     if except_call is not None:
-        direct = direct.exclude(pk=except_call.pk)
-    legacy = calls.exclude(pk__in=direct.values("pk"))
+        refused = refused.exclude(tool_call=except_call)
+    legacy = calls.exclude(pk__in=refused.values("tool_call"))
     prior_refusals = {
         number
         for arguments in legacy.values_list("arguments", flat=True)
@@ -125,7 +126,7 @@ def refused_shop_models(window: SceneAgentRun, *, except_call: ToolCall | None =
         if pick.get("whole_shop_model")
         and isinstance(number := pick.get("library_item", pick.get("item")), int)
     }
-    for arguments, handoff in direct.values_list("arguments", "model_calls__handoff"):
+    for arguments, handoff in refused.values_list("tool_call__arguments", "handoff"):
         # Older receipts lacked the IDs of the references actually sent.
         sent = handoff.get("details", {}).get("whole_shop_model_numbers")
         if sent is None:
