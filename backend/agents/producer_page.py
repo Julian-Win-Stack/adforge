@@ -359,6 +359,21 @@ def start_owner_link(session: Session) -> ToolCall | None:
     return None
 
 
+def read_pasted_link(message: Message, link: str, target_seconds: int | None) -> None:
+    """Have the page at `link`, pasted in the page panel, read as the app reads the first link
+    sent in the chat: the Producer's loop runs this read before its next turn. The ad keeps
+    the length it was started with."""
+    ToolCall.objects.create(
+        session_id=message.session_id,
+        call_id=f"{AUTOMATIC_PAGE_CALL}{message.seq}",
+        agent="producer",
+        tool=ReadPage.name,
+        arguments={"link": link, "target_seconds": target_seconds},
+        why="I’m reading the product link the owner sent in the page panel.",
+        read_up_to=message.seq,
+    )
+
+
 def _usable(
     progress: Progress,
     reply: first_reply.Schedule | None,

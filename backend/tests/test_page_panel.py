@@ -199,9 +199,10 @@ def test_the_pasted_page_reaches_the_active_ad_and_is_shared_with_the_first_ad(
     assert first.product.photos.count() == active.product.photos.count() == 2
 
 
-def test_a_pasted_page_that_fails_its_check_keeps_nothing_and_says_why_until_a_good_one(
+def test_a_paste_that_fails_its_check_keeps_nothing_and_says_why_until_a_link_is_pasted(
     api: APIClient,
     fake_model: FakeModel,
+    firecrawl: FakeFirecrawl,
     unreadable: str,
     session_id: str,
     paste: Callable[..., Any],
@@ -234,13 +235,29 @@ def test_a_pasted_page_that_fails_its_check_keeps_nothing_and_says_why_until_a_g
     assert producer_turns() == 2
     assert paid_for() == ["check_page"]
 
+    # A link pasted instead is read as one sent in the chat, and its photos are kept beside
+    # the page's own.
+    firecrawl.page_read["data"]["metadata"]["statusCode"] = 200
+    fake_model.respond("write_first_reply", {"text": "This is a detox shampoo."})
     fake_model.respond("produce", turn(says="Thanks, I've got your page."))
-    again = paste(PASTE, ("front.png", FRONT), ("side.png", SIDE))
+    again = paste(unreadable, ("front.png", FRONT), ("side.png", SIDE))
 
     assert again.status_code == 201, again.json()
-    job.refresh_from_db()
-    assert (job.product.page_text, job.product.photos.count()) == (PASTE, 2)
+    product = Product.objects.get()
+    assert product.page_html_key
+    assert "Detox Clarifying Hair Shampoo" in product.page_text
+    sent = Attachment.objects.filter(message__text=unreadable).values_list("file", flat=True)
+    assert set(sent) < set(product.photos.values_list("file", flat=True))
+    assert product.photos.exclude(source_url="").exists()
+    assert not chat_messages.page_panel_wanted(Session.objects.get(pk=session_id))
+    said = [each["text"] for each in messages(api, session_id) if each["role"] == "notice"]
+    assert said[-1] == (
+        "Got it: I'm reading the page from your link and using these 2 photos as product photos."
+    )
+    # The producer has the page and which photos were kept, on its one new turn.
     assert producer_turns() == 3
+    told = given_as_text(given_to_the_producer(3))
+    assert "Owner photos 3 and 4 came with it and are kept as product photos." in told
 
 
 def test_a_pasted_page_is_refused_once_the_page_was_read_from_its_link(
@@ -454,21 +471,6 @@ def test_the_same_photo_attached_twice_with_a_pasted_page_is_kept_once(
     assert "Got it: I'm using your text as the page and this photo as the product photo." in [
         each["text"] for each in messages(api, session_id)
     ]
-
-
-def test_a_paste_found_after_the_page_was_kept_closes_the_panel(
-    api: APIClient, fake_model: FakeModel, unreadable: str, session_id: str
-) -> None:
-    # As when a worker stopped after keeping the page and before the chat was told.
-    session = Session.objects.get(pk=session_id)
-    chat_messages.add(session, role=Message.Role.USER, text=PASTE, pasted_page=True)
-    Product.objects.update(page_html_key="jobs/kept/page.html")
-
-    page_panel.take_pastes(session)
-
-    (said,) = [each for each in messages(api, session_id) if each["pasted_page_result"]][-1:]
-    assert (said["level"], said["wants_pasted_page"]) == ("info", False)
-    assert not chat_messages.page_panel_wanted(session)
 
 
 @pytest.mark.parametrize(
