@@ -42,11 +42,13 @@ from . import (
     hard_list,
     page_customer_photos,
     page_for_producer,
+    page_reads,
     page_video_watch,
 )
 from .loop import Failed, Refused, Tool, ToolResult
 from .models import AUTOMATIC_PAGE_CALL, COMPARE_PRODUCT_PAGES, ToolCall
 from .owner_duration import owner_ad_duration
+from .owner_links import owner_web_links, without_links
 from .producer_common import (
     _owner_photos,
     _page_read,
@@ -278,34 +280,18 @@ class CorrectProductCard(Tool):
             )
 
 
-_WEB_LINK = re.compile(
-    r"https?://(?:(?!,https?://|\)\[[^\]\n]*\]\(https?://)[^\s<>\"'])+", re.IGNORECASE
-)
-
-
 def owners_length(text: str) -> int | None:
     """The ad length the owner's message asks for, its links taken out first."""
-    return owner_ad_duration(_WEB_LINK.sub(" ", text))
-
-
-def owner_web_links(text: str) -> list[str]:
-    """Keep each web link in order, including links next to commas and Markdown links."""
-    return [_unpunctuated_link(link) for link in _WEB_LINK.findall(text)]
-
-
-def _unpunctuated_link(link: str) -> str:
-    """Leave balanced parentheses inside URLs while stripping surrounding prose."""
-    link = link.rstrip(".,;:!?")
-    for opening, closing in (("(", ")"), ("[", "]"), ("{", "}")):
-        while link.endswith(closing) and link.count(closing) > link.count(opening):
-            link = link[:-1].rstrip(".,;:!?")
-    return link
+    return owner_ad_duration(without_links(text))
 
 
 def start_owner_link(session: Session) -> ToolCall | None:
     """Read or compare the owner's links straight from chat, with the session row locked."""
     products = Product.objects.filter(session=session)
     if session.paused_at is not None or products.exclude(page_html_key="", page_text="").exists():
+        return None
+    # The chat's page is still being read: other links are other products' (other_products.py).
+    if page_reads.owed(session) is not None:
         return None
     said = session.messages.filter(
         role=Message.Role.USER, seq__gt=session.producer_read_up_to, pasted_page=False
@@ -414,6 +400,11 @@ class ReadPage(Tool):
         return seconds
 
     def run(self, call: ToolCall) -> str | ToolResult:
+        """Read the page, or say it is still being read once the shop owner writes: their
+        message is answered first, and a later call hands over the page (page_reads.py)."""
+        return page_reads.unless_the_owner_writes(call, self.link, partial(self._whole, call))
+
+    def _whole(self, call: ToolCall) -> str | ToolResult:
         automatic = call.call_id.startswith(AUTOMATIC_PAGE_CALL)
         try:
             with first_reply.before_ideas() if automatic else nullcontext(None) as reply:
@@ -538,6 +529,7 @@ class ReadPage(Tool):
             raise Failed(
                 f"the page was read but can't be used: {check.reason} {PASTE_IN_THE_PANEL}"
             )
+        page_reads.stop_if_let_go()
         product_card.start(job, product_page.text)
         with step_lines.showing(call.session, step_lines.READING_AND_PICKING):
             filtered, picked = filter_and_pick(
@@ -548,6 +540,7 @@ class ReadPage(Tool):
                 on_filtered=progress.filtered,
                 on_picked=progress.picked,
             )
+        page_reads.stop_if_let_go()
         for notice, level in picked.notices:
             post_notice(job, notices.PHOTO_PICKER, notice, level)
         # The product's colour list, before any photo is labelled from it (#273 point 2).
@@ -625,6 +618,7 @@ class ReadPage(Tool):
             # frames join it.
             add_kept_photos(job, product_text=filtered.text, check_on_screen=False)
             progress.photos_done()
+        page_reads.stop_if_let_go()
         # Only once every photo is kept: a worker that stops part-way through them leaves the
         # page unread, so the read run again keeps them all rather than the few already kept.
         with transaction.atomic():

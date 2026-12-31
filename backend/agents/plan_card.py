@@ -54,7 +54,7 @@ from jobs.picture_rules import (
 from jobs.tasks import prepare_real_pictures_later
 from jobs.try_on_notes import TRY_ON_PICK_PICTURES_NOTE, TRY_ON_PLAN_NOTE
 
-from . import free_ads, try_on
+from . import free_ads, page_reads, try_on
 from .loop import Refused, Tool
 from .models import ToolCall
 from .owner_duration import owner_ad_duration
@@ -757,6 +757,11 @@ class ShowPlanCard(Tool):
         job = call.session.jobs.first()
         if job is None or not page_read(job):
             raise Refused("the product page hasn't been read yet, and the ideas are made from it.")
+        if page_reads.owed(call.session) is not None:
+            raise Refused(
+                "the product page is still being read, and the ideas are made from it. The app "
+                "gives it to you as soon as it is read."
+            )
         card_tool, changed = self._tidied(job)
         if problem := card_tool._problem(job):
             notices.record(

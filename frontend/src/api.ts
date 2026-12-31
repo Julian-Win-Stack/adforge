@@ -217,6 +217,9 @@ export type Message = {
   /** True on code's notice that the free ad limit stopped an ad (spec #1535): the stop box
    * shows under it while no ad can start in the chat. */
   wants_more_ads?: boolean;
+  /** Another product the message is about, shown with the button that opens its chat; null on
+   * any other message. */
+  other_product?: OtherProduct | null;
   /** The plan card the producer's message shows (backend agents/plan_card.py:shown), as it
    * stood when the message was read; null on any other message. */
   plan_card?: PlanCard | null;
@@ -226,6 +229,20 @@ export type Message = {
   sending_now?: boolean;
   /** The saved answer on a message that closes a card, even when the card was polled earlier. */
   plan_card_answer?: PlanCard["answer"];
+};
+
+/** Another product asked about in a chat (backend chat/models.py:OtherProduct). */
+export type OtherProduct = {
+  id: number;
+  /** Blank when its page gave none. */
+  name: string;
+  /** The link of its page's photo, or "". */
+  photo: string;
+  link: string;
+  /** It is this chat's own product: the chat is full, so it carries on in a new one. */
+  full_chat: boolean;
+  /** Its chat's id once that is open. */
+  opened: string | null;
 };
 
 export type PassageReply = { message: number; text: string; comment: string };
@@ -2080,6 +2097,18 @@ export async function pauseSession(sessionId: string): Promise<void> {
   await readJson<{ paused: boolean }>(
     await apiFetch(`/api/sessions/${sessionId}/pause/`, jsonRequest("POST", {})),
   );
+}
+
+/** Open the chat of another product shown in this one, and say which chat it is. Refused, with
+ * the reason, when it can't start now. */
+export async function openOtherProduct(sessionId: string, product: number): Promise<string> {
+  const opened = await readJson<{ session: string }>(
+    await apiFetch(
+      `/api/sessions/${sessionId}/other-products/${product}/open/`,
+      jsonRequest("POST", {}),
+    ),
+  );
+  return opened.session;
 }
 
 /** Make a copy (#566): a new session holding everything this one does, so notes can be tried

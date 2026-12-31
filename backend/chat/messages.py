@@ -101,6 +101,7 @@ def add(
     wants_more_ads: bool = False,
     plan_card: int | None = None,
     answers_plan_card: int | None = None,
+    other_product: int | None = None,
     sent_by: User | None = None,
 ) -> Message:
     """Say something in a session, with any files it carries, and name the session from
@@ -118,6 +119,7 @@ def add(
     notice keeping one with too few photos `wants_more_photos`. A notice saying the free ad
     limit stopped an ad `wants_more_ads`. The producer's message showing
     a plan card names it, `plan_card`, and the shop owner's answer to one, `answers_plan_card`.
+    A message about another product names it, `other_product`.
     An owner's message names the account it was sent from, `sent_by`: staff can write it too.
     A passage reply includes the owner's comments in its words and keeps the selected
     passages with their sources.
@@ -159,6 +161,7 @@ def add(
             wants_more_ads=wants_more_ads,
             plan_card_id=plan_card,
             answers_plan_card_id=answers_plan_card,
+            other_product_id=other_product,
         )
         Attachment.objects.bulk_create(
             Attachment(

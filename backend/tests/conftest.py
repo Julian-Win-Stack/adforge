@@ -38,7 +38,7 @@ from werkzeug import Request, Response
 
 from activity import staff_looks
 from adforge import celery_app, file_store
-from agents import producer_page, tasks
+from agents import producer_page, send_now, tasks
 from agents.models import ToolCall
 from agents.page_for_producer import PAGE_HEADING
 from agents.scene_agent import small_in_frame
@@ -597,6 +597,13 @@ def _no_background_on_screen_checks(
     shown (jobs.on_screen_check); tests of the check ask for `background_on_screen_checks`."""
     if "background_on_screen_checks" not in request.fixturenames:
         monkeypatch.setattr(on_screen_check, "check_soon", lambda job: None)
+
+
+@pytest.fixture
+def messages_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A message sent while the Producer works waits for its turn to end, as it does once the
+    first Ideas card was shown: for tests of waiting messages in a chat without that card."""
+    monkeypatch.setattr(send_now, "read_at_once", lambda *_: None)
 
 
 @pytest.fixture

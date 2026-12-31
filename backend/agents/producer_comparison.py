@@ -52,6 +52,9 @@ class CompareProductPages(Tool):
         if not settings.FIRECRAWL_API_KEY and page_source.current_source() is None:
             raise Refused("the page reader is unavailable, so those links can't be compared.")
 
+        from .other_products import settled_here
+
+        settled_here(call.session, self.links)
         with (
             step_lines.showing(call.session, step_lines.COMPARING_PRODUCT_PAGES),
             ThreadPoolExecutor(max_workers=count) as pool,

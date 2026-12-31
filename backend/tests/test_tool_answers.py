@@ -270,7 +270,7 @@ def test_a_second_product_page_in_the_session_is_answered_start_a_new_ad_for_tha
     fake_model.respond(
         "produce",
         turn(calls=[("read_page", {"link": other, "target_seconds": None})]),
-        turn(says="That's another product: start a new ad for it."),
+        turn(says="That's another product."),
     )
     paid_before = paid_for()
 
@@ -278,8 +278,7 @@ def test_a_second_product_page_in_the_session_is_answered_start_a_new_ad_for_tha
 
     call = last_read_page()
     assert call.answer == "cant"
-    assert "start a new ad for that" in call.result
-    assert '"New session" button' in call.result
+    assert "the app opens its own chat" in call.result
     # Refused before anything is read: its page was only opened to see where it is, nothing
     # was paid for, and the ad's page stays the one read.
     assert paid_for() == paid_before
@@ -477,7 +476,7 @@ def test_a_link_that_cant_be_opened_keeps_the_ad_on_its_first_product(
     call = last_read_page()
     assert call.answer == "cant"
     assert call.result.startswith(f"Refused: this ad's page, {page_read}, has already been read")
-    assert "Keep this ad on its first product" in call.result
+    assert "ask them for a link that works" in call.result
     # Nothing was read or paid for, and the ad's page stays the one read.
     assert paid_for() == paid_before
     assert Job.objects.get().product.product_url == page_read

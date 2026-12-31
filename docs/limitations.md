@@ -11,7 +11,7 @@ Things AdForge doesn't do yet, on purpose. Don't build these without Julian's go
 - **Can't do:** Side-by-side versions. Offer Make a copy after completion.
 - **Can't do:** Follow a reference ad by link alone. Attach a video file within the watch limit of 3 minutes. For a video link, the Producer asks for the attachment. It picks the music mood without hearing the reference music. It follows the shot structure with straight cuts. Transitions, split screens and speed changes are unavailable. The video model receives none of the reference footage. The cut detector can miss a slow cross-fade or split a shot at a flash or very fast movement.
 
-- **Can't do:** Compare more than five product links at once. Ask which links to compare. Every ad in a chat uses the chat's product. A second item can be joined to it, from its product page or from the owner's photos of it, when the owner wants the two shown together. A comparison can advise on other products, and a different product on its own needs a new chat.
+- **Can't do:** Compare more than five product links at once. Ask which links to compare. Every ad in a chat uses the chat's product. A second item can be joined to it, from its product page or from the owner's photos of it, when the owner wants the two shown together. A comparison can advise on other products, and a different product gets an ad in a chat of its own, which the app opens by itself: for a link the owner sends it looks at the page first, and for a product they only name call find_product. Never ask the owner to open one.
 
 - **Can't do:** Change the product's size with the named part fix. If its size is wrong, redraw the shot at the right size. When no real photo shows the part, change the shot to keep it out of view.
 

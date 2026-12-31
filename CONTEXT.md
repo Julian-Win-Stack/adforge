@@ -6,7 +6,7 @@ Words that mean something special in this app, or are easily mixed up. How thing
 
 ### Accounts and money
 
-- **Session**: one chat, with every ad made in it. It is about one product, which can be made of two joined pages. A **hidden session** is one the owner deleted; everything in it is kept.
+- **Session**: one chat, with every ad made in it. It is about one product, which can be made of two joined pages. Another product the owner asks about gets a session of its own, which the app opens. A **hidden session** is one the owner deleted; everything in it is kept.
 - **Joined page**: a second product page whose photos and words were added to the chat's product, so the ad shows the two together. It can also be the owner's photos and words when they have no link. Each page's product is then a **piece** of the one product; neither is the main one.
 - **Staff**: an account that sees every session. Scripts sign in as the staff account `machine`.
 - **Staff note**: staff's private text on a session. Shop owners and the Producer never see it.

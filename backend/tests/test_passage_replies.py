@@ -228,6 +228,7 @@ def test_the_message_limit_counts_comments_and_the_chat_box_together(
     assert len(accepted.json()["message"]["text"]) == MAX_TEXT_CHARACTERS
 
 
+@pytest.mark.usefixtures("messages_wait")
 def test_a_waiting_passage_reply_can_be_removed_and_cannot_be_edited(
     api: APIClient, fake_model: FakeModel, session_id: str, say: Callable[..., None]
 ) -> None:

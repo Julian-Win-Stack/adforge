@@ -478,6 +478,12 @@ class _Block:
                         self.new_chat = None
                     self.chat = line.session
                     self._add(line, "shop", "Started the chat", chat=line.session)
+                case "app_opened_chat":
+                    if self.new_chat:
+                        self.found.remove(self.new_chat)
+                        self.new_chat = None
+                    self.chat = line.session
+                    self._add(line, "app", line.label)
                 case "question_answered":
                     self._add(line, "shop", f"Shop {words.small(line.label)}", line.text or "")
                 case "question_asked":

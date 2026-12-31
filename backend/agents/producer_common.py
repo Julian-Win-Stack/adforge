@@ -18,7 +18,7 @@ from jobs.models import (
 )
 from jobs.picture_rules import without_film_closing
 
-from . import dropped_ads, picture_budget, producer_history
+from . import dropped_ads, page_reads, picture_budget, producer_history
 from .loop import Refused, Tool, ToolResult
 from .models import SystemNote, ToolCall, step_agents
 from .replan_go import awaiting_replan_go
@@ -317,4 +317,6 @@ def _with_product_page(call: ToolCall, needs_it: str) -> Job:
 def _with_checked_page(job: Job | None, needs_it: str) -> Job:
     if job is None or not _page_checked(job):
         raise Refused(f"the product page hasn't been read yet, and {needs_it}.")
+    if job.session is not None and page_reads.owed(job.session) is not None:
+        raise Refused(f"the product page is still being read, and {needs_it}.")
     return job

@@ -8127,6 +8127,72 @@ button.watch-question-choice:hover:not(:disabled) {
   font-size: var(--font-size-13);
 }
 
+/* Another product asked about in a chat: its photo, its name and the one button that starts its
+   ad in a chat of its own. Under the app's own line it is only a button. */
+.other-product {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 100%;
+  margin-top: 8px;
+}
+
+.other-product-shown {
+  align-self: flex-start;
+  width: min(440px, 100%);
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+}
+
+.other-product-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 100%;
+}
+
+.other-product-shown .other-product-row {
+  width: 100%;
+}
+
+.other-product img {
+  flex: none;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-6);
+  object-fit: cover;
+}
+
+.other-product-name {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  font-size: var(--font-size-14);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.other-product-name:hover {
+  text-decoration: underline;
+}
+
+.other-product .text-button {
+  flex: none;
+  padding: 8px 14px;
+}
+
+.other-product-open {
+  background: var(--surface-2);
+}
+
+.other-product-help {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+}
+
 /* Staff's People list: one row per account, those that asked for more ads first. */
 .people-dialog {
   width: min(560px, 100%);

@@ -141,6 +141,7 @@ def test_a_pause_and_a_message_sent_while_the_producer_decides_come_after_its_ca
     ]
 
 
+@pytest.mark.usefixtures("messages_wait")
 def test_a_message_typed_while_the_producer_writes_its_reply_comes_after_that_reply_for_good(
     fake_model: FakeModel, say: Callable[..., None]
 ) -> None:

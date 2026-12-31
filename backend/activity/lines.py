@@ -42,6 +42,7 @@ _GROUP_OF = {
             "fix_pointer_ended",
         ),
         "app": (
+            "app_opened_chat",
             "ideas_shown",
             "ad_picked",
             "ad_finished",

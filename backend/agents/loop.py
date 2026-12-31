@@ -1533,12 +1533,23 @@ def _leave_thinking_through(session: Session, conversation: Sequence[Happened]) 
 
 
 def say_it_stopped(
-    session: Session, told: str, why: str, *, kind: notices.Kind = notices.PRODUCER_STOPPED
+    session: Session,
+    told: str,
+    why: str,
+    *,
+    kind: notices.Kind = notices.PRODUCER_STOPPED,
+    other_product: int | None = None,
 ) -> None:
     """Tell the shop owner, as a "needs you" notice, that the producer stopped, as `told`,
-    and record `why` for the developer."""
+    and record `why` for the developer. `other_product` puts its button under the notice."""
     notices.record(session, notices.PRODUCER_GAVE_UP, why, Message.Level.PROBLEM)
-    post_notice(notices.product_for(session), kind, told, Message.Level.PROBLEM)
+    post_notice(
+        notices.product_for(session),
+        kind,
+        told,
+        Message.Level.PROBLEM,
+        other_product=other_product,
+    )
 
 
 def _conversation(
@@ -1866,6 +1877,7 @@ _PASSIVE_NOTES = (
     SystemNote.Kind.CHANGING_FACT,
     SystemNote.Kind.CARRY_ON,
     SystemNote.Kind.PICTURE_FIX,
+    SystemNote.Kind.OWN_CHAT,
 )
 
 

@@ -269,6 +269,7 @@ def test_a_standalone_picture_is_paid_for_and_posted_once_across_a_worker_restar
     assert fake_model.picture_qualities == ["medium"]
 
 
+@pytest.mark.usefixtures("messages_wait")
 def test_a_picture_tool_can_only_use_chat_pictures_from_its_own_turn(
     fake_model: FakeModel, say: Say
 ) -> None:

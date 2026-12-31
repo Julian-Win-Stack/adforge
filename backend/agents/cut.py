@@ -22,8 +22,8 @@ from .models import ToolCall
 CUT = "Not run. The shop owner pressed Pause before this call started."
 NOT_RUN = f"{CUT} Nothing was done."
 SEND_NOW_CUT = (
-    "Not run. The shop owner used Send now on a message before this call started, so you "
-    "read it first."
+    "Not run. The shop owner's message came before this call started and is read at once, so "
+    "you read it first."
 )
 SEND_NOW_NOT_RUN = f"{SEND_NOW_CUT} Nothing was done."
 # What a call hands back when the shop owner wrote while the Producer was running the calls of

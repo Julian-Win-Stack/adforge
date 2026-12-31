@@ -44,6 +44,7 @@ so you can follow how the design changed.
 | [0038](0038-take-paste-by-default-off-main.md) | Dec 14 | Paste by default taken off main; the bare-first drawing stays | Supersedes 0036 |
 | [0039](0039-old-pictures-leave-the-producers-chat-on-bedrock.md) | Dec 15 | Old pictures leave the Producer's chat where pictures go inside the request | Amends 0026 |
 | [0040](0040-draw-pictures-on-image-2-6-with-azure-on-2-5.md) | Dec 16 | Pictures are drawn on gpt-image-2.6-sunburst; the Azure money fallback stays on 2.5 | [0071](0071-draw-pictures-on-azure-first.md), in part |
+| [0072](0072-the-app-opens-another-products-chat.md) | Dec 30 | The app opens another product's chat by itself and moves the shop there; no shop is told to start one | |
 | [0041](0041-give-model-facts-before-the-producer-writes.md) | Dec 16 | Give model facts before writing and start product shots from the photo chosen in the plan | |
 | [0042](0042-tell-the-producer-how-people-are-written-at-four-moments.md) | Dec 17 | Tell the Producer how people are written at four moments | |
 | [0044](0044-plan-product-shots-from-real-pictures.md) | Dec 18 | Plan product shots from real pictures first and explain the five ways to make a shot | Extends 0041 |

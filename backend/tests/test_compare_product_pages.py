@@ -129,6 +129,9 @@ def test_links_outside_the_automatic_comparison_go_to_the_producer(
         job = Job.start(Session.objects.get(pk=session_id), product_url=product_links[0])
         job.product.page_text = "A stoneware mug."
         job.product.save(update_fields=["page_text"])
+        # The app looked at them; the owner's words are for this chat, so no other one opens.
+        kept = {"links": links, "use": "keep_here"}
+        fake_model.respond("produce", turn(calls=[("look_at_links", kept)]))
     fake_model.respond("produce", turn(says="Which links would you like me to compare?"))
 
     say("Can you compare these?\n" + "\n".join(links))

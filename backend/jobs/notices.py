@@ -599,6 +599,7 @@ def post_notice(
     wants_pasted_page: bool | None = None,
     wants_more_photos: bool = False,
     wants_more_ads: bool = False,
+    other_product: int | None = None,
     scene: int | None = None,
     shown_as: Message.Level | None = None,
     photo_source: str | None = None,
@@ -622,7 +623,8 @@ def post_notice(
     one asking the owner to watch a clip names `watch_clip`;
     one answering the page panel's message carries its `pasted_page_result`, and one keeping
     a pasted page with too few photos `wants_more_photos`, and one saying the free ad limit
-    stopped an ad `wants_more_ads`, which shows the stop box under it. A failure the owner is
+    stopped an ad `wants_more_ads`, which shows the stop box under it, and one about another
+    product names it, `other_product`, which shows its button. A failure the owner is
     only asked to look at is shown grey, `shown_as` info, while its warning keeps `level`, so
     the run scripts still count it red. Gives the message posted, or None for a notice only recorded
     or a job with no chat."""
@@ -677,6 +679,7 @@ def post_notice(
                 wants_pasted_page=wants_pasted_page,
                 wants_more_photos=wants_more_photos,
                 wants_more_ads=wants_more_ads,
+                other_product=other_product,
             )
     if kind.failure:
         monitoring.failed(

@@ -926,6 +926,13 @@ function Workspace({
           onStaffStatusesChanged={statusesChanged}
           onToSend={() => setSeeingToSend(true)}
           onOpenChat={go}
+          onNewChat={(id) => {
+            go(id);
+            // The server made it, so the list hasn't got it yet.
+            listSessions()
+              .then(setSessions)
+              .catch(() => {});
+          }}
           onActivity={(person) => setSeeingActivity({ person })}
           back={
             cameFrom

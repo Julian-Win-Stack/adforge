@@ -16,6 +16,7 @@ import { useWaitingLook, WaitingMessage } from "./WaitingMessage";
 import { exactTimeInZone } from "./activityParts";
 import { AgentProse } from "./AgentProse";
 import { MarkedFixes } from "./MarkedFixes";
+import { OtherProductCard } from "./OtherProductCard";
 import { ownerLinks } from "./ownerLinks";
 import { PassageMessage, SentReplies } from "./Passages";
 
@@ -121,6 +122,7 @@ export function ChatMessage({
               )}
             </div>
           )}
+          {message.other_product && <OtherProductCard product={message.other_product} found />}
           {message.plan_card && (
             <PassageMessage message={message.seq}>
               <PlanCardView

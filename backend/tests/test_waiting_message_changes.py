@@ -39,6 +39,7 @@ READ = "The agent has already read this message. Send a new message."
 
 
 @pytest.mark.parametrize("ad", [None, 2])
+@pytest.mark.usefixtures("messages_wait")
 def test_the_producer_reads_only_the_edited_interrupt_with_its_original_photo(
     api: APIClient, fake_model: FakeModel, session_id: str, say: Callable[..., None], ad: int | None
 ) -> None:
@@ -93,6 +94,7 @@ def test_the_producer_reads_only_the_edited_interrupt_with_its_original_photo(
         )
 
 
+@pytest.mark.usefixtures("messages_wait")
 def test_removing_a_waiting_message_keeps_other_media_numbers(
     api: APIClient, fake_model: FakeModel, session_id: str, say: Callable[..., None]
 ) -> None:

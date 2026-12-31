@@ -388,6 +388,7 @@ def test_a_page_pasted_while_the_producer_answers_a_question_is_kept_without_ano
     assert the_paste(api, session_id)["pasted_page_result"] == "accepted"
 
 
+@pytest.mark.usefixtures("messages_wait")
 def test_a_pasted_page_stays_waiting_until_checked_even_after_a_later_message_is_read(
     api: APIClient,
     fake_model: FakeModel,
