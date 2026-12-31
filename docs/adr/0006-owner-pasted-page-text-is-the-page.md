@@ -21,3 +21,6 @@ This keeps 0002's two sources. The paste is the page, and the owner stands behin
   more than the paste does, but not a paste that is wrong: the owner is right about what they pasted.
 - The paste goes to the page path, never to the producer as a chat message. A page pasted into the
   normal chat isn't read as facts; the producer points the owner to the page panel.
+- A paste that is only a link is not page text: the app reads that link as one sent in the chat. The
+  one link in a paste whose words fail the junk check is read too, instead of refusing the paste. A
+  paste that passes the check stays the page, whatever links it holds.

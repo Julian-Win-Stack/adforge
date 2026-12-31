@@ -69,11 +69,17 @@ function tooLong(text: string) {
   return text.length > MAX_PASTED_PAGE_CHARACTERS;
 }
 
+/** A link alone needs no photo with it: the app reads that page, which has its own. */
+function onlyALink(text: string) {
+  return /^https?:\/\/\S+$/i.test(text.trim());
+}
+
 function hint(text: string, photos: number) {
   if (tooLong(text))
     return "That's too long: keep just the product's part (name, price, description, details).";
   if (!text.trim() && photos === 0) return "Paste the page text and add at least one photo.";
   if (!text.trim()) return "Paste the page text.";
+  if (photos === 0 && onlyALink(text)) return "";
   if (photos === 0) return "Add at least one photo.";
   return `${photos} photo${photos === 1 ? "" : "s"} ready`;
 }
@@ -123,7 +129,7 @@ export function PagePanel({
       : []);
 
   const busy = sending || state.checking;
-  const ready = text.trim().length > 0 && photos.length > 0 && !tooLong(text);
+  const ready = text.trim().length > 0 && (photos.length > 0 || onlyALink(text)) && !tooLong(text);
   const shownError = refused ?? state.reason;
   const error = busy || shownError === dismissed ? null : shownError;
 

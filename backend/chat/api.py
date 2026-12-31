@@ -1553,7 +1553,11 @@ def _send(session: Session, sending: SendSerializer, actor: User) -> Response:
         if (too_many := _too_many_chats_refusal(session, actor)) is not None:
             return too_many
         pasted = sending.validated_data["pasted_page"]
-        if pasted and (refused_paste := _refuse_paste(session, photos)) is not None:
+        if (
+            pasted
+            and (refused_paste := _refuse_paste(session, photos, sending.validated_data["text"]))
+            is not None
+        ):
             return Response({"detail": refused_paste}, status=status.HTTP_400_BAD_REQUEST)
         kept = []
         ad = sending.validated_data.get("ad") if not pasted else None
@@ -2031,16 +2035,17 @@ def use_version(request: Request, session_id: str, scene: int) -> Response:
     )
 
 
-def _refuse_paste(session: Session, photos: list[UploadedFile[bytes]]) -> str | None:
+def _refuse_paste(session: Session, photos: list[UploadedFile[bytes]], text: str) -> str | None:
     """Why the page panel's message in `session` is refused, or None to keep it: the chat
     must be waiting for the page to be pasted, with no pasted page still being checked, and
-    the page must come with a photo. A page with no photo can't be made into an ad until the
+    the page must come with a photo, unless the paste is only a link, whose page has its own. A
+    page with no photo can't be made into an ad until the
     whole product can be drawn from text."""
     if not messages.page_panel_wanted(session):
         return PAGE_PANEL_NOT_WANTED
     if page_panel.unlooked_at(session).exists():
         return PASTE_BEING_CHECKED
-    if not photos:
+    if not photos and not page_panel.is_only_a_link(text):
         return ATTACH_A_PHOTO
     return None
 
