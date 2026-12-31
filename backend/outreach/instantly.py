@@ -394,6 +394,22 @@ _BLOCKS = ["p", "div", "li", "tr", "blockquote", "h1", "h2", "h3", "h4"]
 
 # --- Answering ---
 
+# A web address with its "https://", without what may follow it with no space: a full stop, a
+# bracket, a long dash, a comma and the next address.
+_ADDRESS = re.compile(
+    r"""(https?://(?:(?!,https?://)[^\s<>"“”‘’—–])*[\w/=&#%~+$@-])""",
+    re.IGNORECASE,
+)
+
+
+def email_html(text: str) -> str:
+    """The same words as HTML, each web address a link: not every mail app makes one itself."""
+    words = [
+        f'<a href="{escape(part)}">{escape(part)}</a>' if at % 2 else escape(part)
+        for at, part in enumerate(_ADDRESS.split(text))
+    ]
+    return "".join(words).replace("\n", "<br/>")
+
 
 def reply(thread: OutreachThread, text: str, to: OutreachMessage | None = None) -> OutreachMessage:
     """Send this text as Julian's reply to the email `to`, the shop's newest without one, from
@@ -410,7 +426,7 @@ def reply(thread: OutreachThread, text: str, to: OutreachMessage | None = None) 
         "reply_to_uuid": answered.external_id,
         "eaccount": thread.inbox,
         "subject": subject,
-        "body": {"text": text, "html": escape(text).replace("\n", "<br/>")},
+        "body": {"text": text, "html": email_html(text)},
     }
     try:
         response = _call("POST", "emails/reply", json=asked, seconds=60.0)
