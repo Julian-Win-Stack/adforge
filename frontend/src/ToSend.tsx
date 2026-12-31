@@ -760,10 +760,18 @@ function DraftToSend({
       ))}
     >
       {row.writing && !editing ? (
-        <div className="to-send-draft" data-writing role="status">
-          <span className="spinner" aria-hidden="true" />
-          Writing this email...
-        </div>
+        <>
+          <div className="to-send-draft" data-writing role="status">
+            <span className="spinner" aria-hidden="true" />
+            {row.text && row.may_edit !== false
+              ? "Writing this email again. Edit it now and your words stay."
+              : "Writing this email..."}
+          </div>
+          {/* The words it has until then: he reads them, and Edit starts from them. */}
+          {row.text && row.may_edit !== false && (
+            <div className="to-send-draft">{withLinks(row.text)}</div>
+          )}
+        </>
       ) : editing ? (
         <div className="shop-words to-send-words">
           <div className="shop-words-shown" aria-hidden="true">

@@ -1210,12 +1210,26 @@ def test_words_he_typed_while_it_was_written_again_are_saved_over_the_new_ones(
         drafts.edit(draft.pk, "Mine", shown=shown, basis=basis)
         draft.refresh_from_db()
         assert draft.text == "Mine"
-        # The same page in another tab: these are his own words, so they are not written over.
+        # A script that read the draft before he saved never writes over his words.
         with pytest.raises(drafts.Refused, match="changed while you were editing"):
-            drafts.edit(draft.pk, "Older", shown=shown, basis=basis)
+            drafts.edit(draft.pk, "A thread's words", shown=shown)
     else:
         with pytest.raises(drafts.Refused, match="changed while you were editing"):
             drafts.edit(draft.pk, "Mine", shown=shown)
+
+
+def test_his_save_wins_over_words_put_in_over_the_api_while_his_box_was_open(
+    fake_model: FakeModel,
+) -> None:
+    """One of our threads wrote the draft with the machine key while he typed (Dec 30 2026)."""
+    a_thread()
+    a_chat("Ready to send")
+    draft = kept_and_written(fake_model, VIDEO_EMAIL)
+    shown, basis = draft.text, drafts.basis_of(draft)
+    drafts.edit(draft.pk, "A thread's words", shown=shown)
+    drafts.edit(draft.pk, "Mine", shown=shown, basis=basis)
+    draft.refresh_from_db()
+    assert draft.text == "Mine"
 
 
 def test_a_draft_whose_ads_or_thread_changed_still_refuses_his_edit(

@@ -539,8 +539,9 @@ def edit(
     keeps the email here (link_owners.problems). `shown`, `problem` and `basis` are the text he
     started from, the line under it and what it was written for (`basis_of`). A draft that is now
     for something else is not written over, or an ad finished meanwhile would never go. One that
-    was only put in other words since, or waits to be, is his from now on (Julian, Dec 30 2026:
-    his own words always win). Without `basis`, any other text counts as something else."""
+    was only put in other words since, by a model or over the API, or waits to be, is his from
+    now on (Julian, Dec 30 2026: his own words always win). Without `basis`, any other text
+    counts as something else."""
     text = text.replace("\r\n", "\n").replace("\x00", "").strip()
     if not text:
         raise Refused("The email is empty.")
@@ -589,12 +590,14 @@ def _answers_its_message(draft: Draft) -> bool:
 
 
 def basis_of(draft: Draft) -> str:
-    """What this draft's words are for: its videos with their links, the email it answers, and
-    Julian's last change. The page gives it back with his words. A video has no link until the
-    words with it are written, so words from before a new video never pass for the ones after."""
+    """What this draft's words are for: its videos with their links, and the email it answers.
+    The page gives it back with his words. A video has no link until the words with it are
+    written, so words from before a new video never pass for the ones after. It doesn't say who
+    wrote last: a script may change a draft while Julian has it open, and his Save wins over that
+    too (Julian, Dec 30 2026). A script gives no basis, so it never writes over words it has not
+    read."""
     videos = [[video["file"], video["link"]] for video in draft.videos]
-    answers = [draft.last_message_id, _answers_its_message(draft)]
-    return json.dumps([videos, answers, str(draft.edited_at or "")])
+    return json.dumps([videos, draft.last_message_id, _answers_its_message(draft)])
 
 
 def skip(draft_id: int) -> None:
