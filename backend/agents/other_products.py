@@ -346,10 +346,10 @@ def _own_addresses(product: Product) -> list[str]:
 
 def _was_pasted(session: Session) -> bool:
     """Whether the owner pasted the chat's page: its own link never opened, so another link may
-    be the same product's and nothing can tell."""
-    return session.messages.filter(
-        pasted_page=True, pasted_page_result=messages.PASTE_ACCEPTED
-    ).exists()
+    be the same product's and nothing can tell. A link pasted in the page panel is read."""
+    pasted = session.messages.filter(pasted_page=True, pasted_page_result=messages.PASTE_ACCEPTED)
+    read = session.tool_calls.filter(tool=page_reads.READ_PAGE, answer="made")
+    return pasted.exists() and not read.exists()
 
 
 def same_one(link: str, known: Sequence[str]) -> bool:

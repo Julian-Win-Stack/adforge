@@ -640,3 +640,17 @@ def test_links_sent_while_the_first_page_is_read_are_not_compared(owner: User) -
 def test_a_link_that_starts_another_leaves_it_whole() -> None:
     longer = f"{ROD}-2"
     assert with_only(f"{ROD}, {longer} please", longer) == f", {longer} please"
+
+
+@pytest.mark.parametrize(("link_was_read", "state"), [(False, State.UNSURE), (True, State.OPENS)])
+def test_after_a_pasted_page_only_the_producer_can_tell_another_product(
+    owner: User, link_was_read: bool, state: str
+) -> None:
+    session = a_chat(owner)
+    messages.add(session, role=Message.Role.USER, text="The page.", pasted_page=True)
+    session.messages.filter(pasted_page=True).update(pasted_page_result=messages.PASTE_ACCEPTED)
+    if link_was_read:  # What was pasted was a link, which the app then read.
+        a_call(session, tool="read_page", answer="made", finished_at=timezone.now())
+    says(session, TALON)
+    look(session)
+    assert session.other_products.get().state == state

@@ -39,6 +39,7 @@ from jobs.work import (
 
 from . import page_video_watch, producer_page
 from .models import SystemNote
+from .owner_links import owner_web_links
 from .producer import FEWEST_SURE_PHOTOS, listed_numbers
 
 # Why a pasted page that could not be checked is refused.
@@ -161,7 +162,7 @@ def _keep_photos(job: Job, sent: _Sent) -> None:
 
 def _the_link_in(text: str) -> str | None:
     """The one web link `text` holds, however often, or None for no link or several."""
-    links = set(producer_page.owner_web_links(text))
+    links = set(owner_web_links(text))
     if len(links) != 1:
         return None
     try:
