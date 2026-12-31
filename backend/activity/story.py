@@ -109,6 +109,8 @@ class _Told:
     after: str = ""
     chat: uuid.UUID | None = None
     warn: bool = False
+    # Whether it says how they came.
+    came: bool = False
 
     @property
     def _whole(self) -> str:
@@ -345,9 +347,18 @@ class Thing:
     words: str
     # The same thing keeps this when only its chat got a name, or when they left it unsent.
     same: str
-    # Whether it is something that happened to the shop: not that they looked away for a while,
-    # nor a problem of the app's, nor what staff wrote.
+    # Whether it is something that happened to the shop: not that they came or looked away for a
+    # while, nor a problem of the app's, nor what staff wrote.
     news: bool
+    # Shop, agent, app or staff.
+    who: str
+    # The words without what was said or written.
+    what: str
+
+    @property
+    def away(self) -> bool:
+        """Whether it says that they looked away for a while."""
+        return self.id.endswith(_AWAY)
 
 
 def things_told(time: Time, chats: Mapping[uuid.UUID, Session]) -> list[Thing]:
@@ -358,7 +369,14 @@ def things_told(time: Time, chats: Mapping[uuid.UUID, Session]) -> list[Thing]:
             one.at,
             one.in_a_line(chats),
             one.in_a_line({}).removesuffix(_UNSENT),
-            not (one.id.endswith(_AWAY) or one.who == "staff" or (one.who == "app" and one.warn)),
+            not (
+                one.came
+                or one.id.endswith(_AWAY)
+                or one.who == "staff"
+                or (one.who == "app" and one.warn)
+            ),
+            one.who,
+            one.what,
         )
         for one in time.rows(_said(time.lines))
         if one.id != _END
@@ -518,7 +536,7 @@ class _Block:
         else:
             what = "Signed in" if line.kind == Row.Kind.SIGNED_IN else "Came to the app"
         self.inside, self.chat = True, None
-        self.came = self._add(line, "shop", what)
+        self.came = self._add(line, "shop", what, came=True)
 
     def _opened(self, line: Line) -> None:
         self._nothing_sent()

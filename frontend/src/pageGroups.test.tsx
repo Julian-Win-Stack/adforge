@@ -486,6 +486,43 @@ test("a call of 5 s or longer is slow, but not one that carried a file", async (
   ]);
 });
 
+test("the time a page was off screen makes no call slow", async () => {
+  const slowly = () =>
+    new Promise<Response>((done) => setTimeout(() => done(Response.json({})), 60_000));
+  const turn = (state: DocumentVisibilityState) => {
+    setVisibility(state);
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  const sent = serve(slowly);
+  stop = startRecording();
+  void apiFetch("/api/sessions/");
+  await pass(2000);
+  turn("hidden");
+  await pass(56_000);
+  turn("visible");
+  await pass(4000);
+  expect(stored(sent, "slow_call")).toEqual([]);
+
+  void apiFetch("/api/sessions/");
+  await pass(6000);
+  turn("hidden");
+  await pass(60_000);
+  turn("visible");
+  await pass(2000);
+  expect(stored(sent, "slow_call")).toEqual([expect.objectContaining({ ms: 6000 })]);
+
+  // Opened in a tab behind the others.
+  stop();
+  turn("hidden");
+  const behind = serve(slowly);
+  stop = startRecording();
+  void apiFetch("/api/sessions/");
+  await pass(57_000);
+  turn("visible");
+  await pass(5000);
+  expect(stored(behind, "slow_call")).toEqual([]);
+});
+
 test("an uncaught error is told once and counted, cut, with no address in it", async () => {
   const sent = serve();
   stop = startRecording();

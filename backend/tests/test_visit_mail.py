@@ -13,7 +13,7 @@ from django.core.cache import cache
 from django.utils import timezone
 from pytest_django import Settings
 
-from activity import in_the_app, tasks, timeline, visit_mail
+from activity import in_the_app, story, tasks, timeline, visit_mail
 from activity.models import Mailed, OwnAccount, Row, Visit
 from chat import messages
 from chat.models import Message, Session
@@ -263,6 +263,110 @@ def test_what_is_no_news_sends_nothing(run: Run, julian: User, what: str) -> Non
     if what != "closed":
         Visit.objects.filter(user=user, ended_at=None).update(last_seen_at=at(13))
     assert run(13) == []
+
+
+def test_a_visit_just_before_midnight_is_no_day_ago(run: Run) -> None:
+    user = shop()
+    stays(user, 361, 363, gone=True)  # 11:40 PM.
+    assert len(run(362)) == 1
+    assert len(run(374)) == 1
+    stays(user, 384, 385)
+    assert "Its last real visit was 23 min before, on Dec 30 at 11:40 PM." in lines(run(385))[0]
+
+
+def test_a_visit_the_morning_before_is_a_day_ago(run: Run) -> None:
+    user = shop()
+    stays(user, -500, -498, gone=True)  # 9:19 AM.
+    run(-499)
+    run(-480)
+    stays(user, 384, 385)
+    assert "Its last real visit was Dec 30, 1 day ago." in lines(run(385))[0]
+
+
+def answered(chat: Session, minutes: float, text: str) -> None:
+    answer = messages.add(chat, role=Message.Role.AGENT, text=text)
+    Message.objects.filter(pk=answer.pk).update(created_at=at(minutes))
+
+
+def test_what_was_done_while_it_was_away_is_told_when_it_comes_again(run: Run) -> None:
+    user, visit = coming(run)
+    chat = Session.objects.create(owner=user)
+    Session.objects.filter(pk=chat.pk).update(created_at=at(0.6))
+    on_until(visit, 2, gone=True)
+    answered(chat, 5, "Told at once.")
+    assert "Told at once." in str(run(6)[0].body)
+    answered(chat, 7, "Your ad is being made.")
+    assert run(11.5) == []
+    assert "left after 2 min" in subjects(run(13))[0]
+    stays(user, 14, 16, page="again")
+    came = lines(run(15))
+    told = came.index("While it was away:")
+    assert came[told + 1 : told + 3] == [
+        "5:46 PM · Agent answered: “Your ad is being made.”",
+        "In the app so far:",
+    ]
+
+
+def test_without_visits_kept_nobody_is_known_to_be_away(run: Run) -> None:
+    user = shop()
+    chat = Session.objects.create(owner=user)
+    Session.objects.filter(pk=chat.pk).update(created_at=at(0.1))
+    did(user, 0.1)
+    assert len(run(1)) == 1
+    answered(chat, 5, "Here are three ideas.")
+    assert subjects(run(6.5)) == ["hi@scrubs.example, still in the app: the agent answered"]
+
+
+@pytest.mark.parametrize(
+    ("whose", "told"),
+    [
+        (["agent", "shop"], "pressed “New chat”"),
+        (["agent", "app"], "the agent answered"),
+        (["app"], "showed the Ideas card"),
+    ],
+)
+def test_the_subject_names_the_shop_first_and_quotes_no_agent(whose: list[str], told: str) -> None:
+    what = {"agent": "Agent answered", "shop": "Pressed “New chat”", "app": "Showed the Ideas card"}
+    new = [story.Thing(who, START, what[who], "", True, who, what[who]) for who in whose]
+    time = story.Time(None, [], set())  # type: ignore[arg-type]
+    visit = visit_mail._Visit(None, None, time, None, [], None, START)  # type: ignore[arg-type]
+    assert visit._in_a_few_words(new) == told
+
+
+def test_a_look_away_from_before_the_last_email_is_not_new_since_it(run: Run) -> None:
+    user, visit = coming(run)
+    on_until(visit, 2, gone=True)
+    did(user, 1.5, **CLIP, scene=1)
+    assert "still in the app" in subjects(run(6))[0]
+    stays(user, 7, 12, page="p0")
+    did(user, 8, **CLIP, scene=2)
+    assert lines(run(11))[:3] == [
+        "New since 5:45 PM:",
+        "5:47 PM · Played scene 2's clip of ad 1 to the end",
+        "Right now: on the page.",
+    ]
+
+
+def test_what_the_agent_does_while_the_shop_is_away_waits_for_it(run: Run) -> None:
+    user, visit = coming(run)
+    chat = Session.objects.create(owner=user)
+    Session.objects.filter(pk=chat.pk).update(created_at=at(0.6))
+    on_until(visit, 2, gone=True)
+    run(6)
+    answered(chat, 7, "I'm checking the picture.")
+    assert run(11.5) == []
+    stays(user, 11.6, 14, page="p0")
+    back = run(12)
+    assert subjects(back) == ["hi@scrubs.example, still in the app: the agent answered"]
+    assert "5:46 PM · Agent answered: “I'm checking the picture.”" in lines(back)
+
+
+def test_coming_back_alone_is_no_news(run: Run) -> None:
+    user, visit = coming(run)
+    on_until(visit, 2, gone=True)
+    did(user, 7, "link_opened", page="again")
+    stays(user, 7, 9, page="again")
+    assert run(8) == []
 
 
 def test_without_the_cache_only_what_is_new_since_the_last_email_is_told(run: Run) -> None:
