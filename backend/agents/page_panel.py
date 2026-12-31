@@ -58,14 +58,23 @@ def unlooked_at(session: Session) -> QuerySet[Message]:
 
 
 @dataclass(frozen=True)
+class _Sent:
+    """The photos sent with a paste."""
+
+    # Each photo once: a copy of one before it is left out.
+    photos: list[Attachment]
+    # Those of them that aren't product photos already, each with its Face note.
+    new: list[tuple[Attachment, bool]]
+
+
+@dataclass(frozen=True)
 class _Kept:
     """A pasted page that passed its check, and what is kept of it."""
 
     download: page.Download
     product_page: page.ProductPage
     text: page_text.FilteredPage
-    # Each new photo's attachment, with its Face note: a copy of one before it is left out.
-    photos: list[tuple[Attachment, bool]]
+    sent: _Sent
 
 
 def _take(message: Message) -> None:
@@ -78,11 +87,11 @@ def _take(message: Message) -> None:
         raise Job.DoesNotExist("No ad is waiting for this pasted page.")
     attached = list(message.attachments.filter(kind=Attachment.Kind.PICTURE))
     if job.product.page_html_key:
-        _keep_photos_only(job, message, _new_photos(job, attached))
+        _keep_photos_only(job, message, _sent(job, attached))
         return
     link = _the_link_in(message.text)
     if link is not None and _nothing_but(link, message.text):
-        _read_link(job, message, link, _new_photos(job, attached))
+        _read_link(job, message, link, _sent(job, attached))
         return
     # The pasted text stands in for the page at the shop's link, with its photos.
     download = page.Download(
@@ -102,13 +111,13 @@ def _take(message: Message) -> None:
         check = check_page(job, download, product_page)
         if check.decision == "unreadable":
             if link is not None:
-                _read_link(job, message, link, _new_photos(job, attached))
+                _read_link(job, message, link, _sent(job, attached))
                 return
             _refuse(job, message, check.reason)
             return
         product_card.start(job, product_page.text, pasted=True)
         text = filter_page_text(job, download, product_page, record=None)
-        noted = _new_photos(job, attached)
+        sent = _sent(job, attached)
     except (UnusableReply, OutsideServiceDown, BlockedBySafetyFilter, AnswerTookTooLong) as error:
         # Left unanswered, the paste would be taken again on every message the shop owner
         # sends, and stop the chat each time: it is answered, and they send it again.
@@ -121,18 +130,33 @@ def _take(message: Message) -> None:
         )
         _refuse(job, message, CHECK_FAILED)
         return
-    _keep(job, message, _Kept(download, product_page, text, noted))
+    _keep(job, message, _Kept(download, product_page, text, sent))
     # The shop owner's photos join the job's library, each labelled as a photo the picker
     # never saw.
     add_kept_photos(job)
 
 
-def _new_photos(job: Job, attached: list[Attachment]) -> list[tuple[Attachment, bool]]:
-    """The photos sent with a paste, a copy of one before it left out, each with its Face
-    note: the picker never saw them, so each is noted on its own."""
-    copies = photos.Copies()
-    new = [each for each in attached if copies.is_new(each.file, file_store.read(each.file))]
-    return [(each, note_face(job, each.file, each.file)) for each in new]
+def _sent(job: Job, attached: list[Attachment]) -> _Sent:
+    """The photos sent with a paste, told from the product photos already kept, as when the
+    shop owner adds the same ones again after a link that couldn't be read. The picker never
+    saw a new one, so each is noted on its own."""
+    once, kept = photos.Copies(), photos.Copies()
+    for photo in job.product.photos.filter(from_video=None, from_customer=False):
+        kept.is_new(photo.file, file_store.read(photo.file))
+    sent, new = [], []
+    for each in attached:
+        content = file_store.read(each.file)
+        if not once.is_new(each.file, content):
+            continue
+        sent.append(each)
+        if kept.is_new(each.file, content):
+            new.append((each, note_face(job, each.file, each.file)))
+    return _Sent(sent, new)
+
+
+def _keep_photos(job: Job, sent: _Sent) -> None:
+    for attached, has_face in sent.new:
+        keep_attached_photo(job, attached.file, has_face=has_face)
 
 
 def _the_link_in(text: str) -> str | None:
@@ -146,19 +170,24 @@ def _the_link_in(text: str) -> str | None:
         return None
 
 
+def is_only_a_link(text: str) -> bool:
+    """Whether the paste is one link and nothing else, which needs no photo with it."""
+    link = _the_link_in(text)
+    return link is not None and _nothing_but(link, text)
+
+
 def _nothing_but(link: str, text: str) -> bool:
     """Whether `text` has no words besides `link`."""
     return re.search(r"\w", text.replace(link, " ")) is None
 
 
-def _read_link(job: Job, message: Message, link: str, sent: list[tuple[Attachment, bool]]) -> None:
+def _read_link(job: Job, message: Message, link: str, sent: _Sent) -> None:
     """Have the page at the pasted `link` read as a link sent in the chat is, and keep the
     photos `sent` with it, whether or not that page can be read. All together, so a worker
     that stops part-way looks at the paste again."""
     with transaction.atomic():
-        for attached, has_face in sent:
-            keep_attached_photo(job, attached.file, has_face=has_face)
-        count = len(sent)
+        _keep_photos(job, sent)
+        count = len(sent.photos)
         using = ""
         if count:
             using = " and using " + (
@@ -174,16 +203,20 @@ def _read_link(job: Job, message: Message, link: str, sent: list[tuple[Attachmen
             f"reading it.{_kept_photos_told(message, sent)} Once the page is read, see_page "
             "shows it with its photos.",
         )
-        producer_page.read_pasted_link(message, link, job.target_seconds)
+        producer_page.read_pasted_link(message, link)
 
 
-def _keep_photos_only(job: Job, message: Message, sent: list[tuple[Attachment, bool]]) -> None:
+def _keep_photos_only(job: Job, message: Message, sent: _Sent) -> None:
     """Keep the photos of a paste that arrived once the page was already read, as when a link
     sent in the chat was read first, and close the page panel."""
-    count = len(sent)
+    count = len(sent.photos)
+    # Before the paste is marked answered, so a worker that stops part-way takes it again and
+    # no photo misses the library.
     with transaction.atomic():
-        for attached, has_face in sent:
-            keep_attached_photo(job, attached.file, has_face=has_face)
+        _keep_photos(job, sent)
+    if count:
+        add_kept_photos(job)
+    with transaction.atomic():
         _accept(
             job,
             message,
@@ -200,25 +233,22 @@ def _keep_photos_only(job: Job, message: Message, sent: list[tuple[Attachment, b
                 f"read, so the page stays as it was read.{_kept_photos_told(message, sent)} "
                 "Call see_page to see them.",
             )
-    if count:
-        add_kept_photos(job)
-        page_video_watch.resume(job)
 
 
-def _kept_photos_told(message: Message, sent: list[tuple[Attachment, bool]]) -> str:
+def _kept_photos_told(message: Message, sent: _Sent) -> str:
     """What the producer is told of the photos kept beside the page's own, or ""."""
-    if not sent:
+    if not sent.photos:
         return ""
     listed = listed_numbers(_owner_numbers(message, sent))
-    if len(sent) == 1:
+    if len(sent.photos) == 1:
         return f" Owner photo {listed} came with it and is kept as a product photo."
     return f" Owner photos {listed} came with it and are kept as product photos."
 
 
-def _owner_numbers(message: Message, sent: list[tuple[Attachment, bool]]) -> list[int]:
+def _owner_numbers(message: Message, sent: _Sent) -> list[int]:
     """The numbers the producer knows the paste's kept photos by. The paste has to be marked
     accepted first: a waiting one's photos have no number yet."""
-    files = {attached.file for attached, _ in sent}
+    files = {attached.file for attached in sent.photos}
     return [
         number
         for number, attached in messages.owner_photos(message.session).items()
@@ -261,10 +291,9 @@ def _keep(job: Job, message: Message, kept: _Kept) -> None:
     chat, and tell the producer: all together, so a worker that stops part-way keeps none of
     it, and the page is taken again."""
     with page_video_watch.resetting_page(job, replace_gallery=True):
-        for attached, has_face in kept.photos:
-            keep_attached_photo(job, attached.file, has_face=has_face)
+        _keep_photos(job, kept.sent)
         keep_page(job, kept.download, kept.product_page, kept.text, pasted=True)
-        count = len(kept.photos)
+        count = len(kept.sent.photos)
         job.product.photo_worry = (
             f"only {count} product photo was sent with the pasted page."
             if count < FEWEST_SURE_PHOTOS
@@ -296,8 +325,8 @@ def _keep(job: Job, message: Message, kept: _Kept) -> None:
 def _told(message: Message, kept: _Kept) -> str:
     """What the producer is told of the pasted page kept: what it was given, which owner
     photos are the product photos; any clear product photo is enough to plan."""
-    count = len(kept.photos)
-    listed = listed_numbers(_owner_numbers(message, kept.photos))
+    count = len(kept.sent.photos)
+    listed = listed_numbers(_owner_numbers(message, kept.sent))
     told = (
         f"The shop owner sent the product page's text ({len(message.text.split())} words) and "
         f"{count} photo{'s' if count != 1 else ''} through the page panel, as the page couldn't "

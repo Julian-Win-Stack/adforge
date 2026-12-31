@@ -13,6 +13,7 @@ from rest_framework.test import APIClient
 
 from adforge.retry import OutsideServiceDown
 from agents import page_panel
+from agents.models import SystemNote
 from chat import messages as chat_messages
 from chat.api import (
     ATTACH_A_PHOTO,
@@ -256,8 +257,7 @@ def test_a_paste_that_fails_its_check_keeps_nothing_and_says_why_until_a_link_is
     )
     # The producer has the page and which photos were kept, on its one new turn.
     assert producer_turns() == 3
-    told = given_as_text(given_to_the_producer(3))
-    assert "Owner photos 3 and 4 came with it and are kept as product photos." in told
+    assert "3 and 4" in SystemNote.objects.get(kind=SystemNote.Kind.PAGE_PASTED).text
 
 
 def test_a_pasted_page_is_refused_once_the_page_was_read_from_its_link(
@@ -278,9 +278,14 @@ def test_a_pasted_page_with_no_photo_or_no_text_is_refused(
     api: APIClient, unreadable: str, paste: Callable[..., Any]
 ) -> None:
     no_photo = paste(PASTE)
+    link_with_words = paste(f"My mug: {unreadable}")
     no_text = paste("  ", ("front.png", FRONT))
 
     assert (no_photo.status_code, no_photo.json()) == (400, {"detail": ATTACH_A_PHOTO})
+    assert (link_with_words.status_code, link_with_words.json()) == (
+        400,
+        {"detail": ATTACH_A_PHOTO},
+    )
     assert (no_text.status_code, no_text.json()) == (400, {"text": [PASTE_THE_PAGE]})
     assert not Message.objects.filter(pasted_page=True).exists()
 

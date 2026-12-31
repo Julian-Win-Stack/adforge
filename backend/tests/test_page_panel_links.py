@@ -7,10 +7,13 @@ import pytest
 
 from adforge import file_store
 from agents import page_panel, producer_page
+from agents.loop import Failed
 from agents.models import SystemNote, ToolCall
 from chat import messages
+from chat.api import ATTACH_A_PHOTO, _refuse_paste
 from chat.models import Attachment, Message, Session
 from gateway.fake import FakeModel
+from jobs import page
 from jobs.models import Job, Product
 
 from .conftest import READABLE, photo
@@ -60,6 +63,64 @@ def test_a_link_alone_is_read_without_a_page_check_and_keeps_the_ads_length(
 
     assert links_read(job) == [{"link": LINK, "target_seconds": 20}]
     assert notice.text == "Got it: I'm reading the page from your link."
+
+
+def test_a_link_alone_needs_no_photo_and_a_page_does(job: Job) -> None:
+    assert job.session is not None
+    messages.add(job.session, role=Message.Role.NOTICE, text="", wants_pasted_page=True)
+
+    assert _refuse_paste(job.session, [], LINK) is None
+    assert _refuse_paste(job.session, [], f"My perch rod {LINK}") == ATTACH_A_PHOTO
+
+
+def test_the_read_keeps_the_first_ads_length_when_there_are_several(
+    job: Job, fake_model: FakeModel
+) -> None:
+    assert job.session is not None
+    Job.start(job.session, target_seconds=10)
+
+    take(pasted(job, LINK))
+
+    assert links_read(job) == [{"link": LINK, "target_seconds": 20}]
+
+
+def test_photos_outlive_a_link_that_cant_be_read_and_the_same_ones_are_kept_once(
+    job: Job, fake_model: FakeModel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def cant_read(*_: Any, **__: Any) -> None:
+        raise page.PageUnreadable("the shop answered 404")
+
+    monkeypatch.setattr(producer_page, "read_and_check_page", cant_read)
+    message = pasted(job, LINK, photo(1), photo(2))
+    take(message)
+    read = ToolCall.objects.get(tool="read_page")
+    with pytest.raises(Failed):
+        producer_page.ReadPage(**read.arguments).run(read)
+
+    assert job.product.photos.count() == 2
+    assert messages.page_panel_wanted(message.session)
+
+    notice = take(pasted(job, f"{LINK}-2", photo(1), photo(2)))
+
+    assert notice.text.endswith("using these 2 photos as product photos.")
+    assert job.product.photos.count() == 2
+
+
+def test_a_late_paste_stopped_while_its_photos_are_labelled_is_taken_again(
+    job: Job, fake_model: FakeModel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    Product.objects.update(page_html_key="jobs/kept/page.html")
+    message = pasted(job, LINK, photo(1), photo(2))
+
+    def stopped(_: Job) -> None:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as stopping, pytest.raises(KeyboardInterrupt):
+        stopping.setattr(page_panel, "add_kept_photos", stopped)
+        page_panel.take_pastes(message.session)
+
+    assert take(message).text == "Your page is read. I kept your 2 photos."
+    assert job.product.photos.count() == job.product.library.count() == 2
 
 
 def test_words_around_one_link_are_checked_first_and_then_the_link_is_read(
