@@ -45,6 +45,7 @@ from .models import (
     WrongLink,
 )
 from .newest_words import newest_words
+from .shop_records import ShopRecords
 
 # How many shops the picker lists at once; typing narrows them.
 _SHOPS_LISTED = 40
@@ -113,6 +114,7 @@ def _draft_rows() -> list[dict[str, Any]]:
     changed = dict(WritingRules.objects.values_list("kind", "changed_at"))
     hours = OutreachSettings.current().late_after_hours
     wrong = link_owners.problems([(draft.thread, draft.text) for draft in waiting])
+    records = ShopRecords(draft.thread for draft in waiting)
     rows = []
     for draft, wrong_link in zip(waiting, wrong, strict=True):
         found = []
@@ -124,9 +126,10 @@ def _draft_rows() -> list[dict[str, Any]]:
                     [(one.job.number, one.file, one.created_at) for one in items if one],
                 )
             )
-        if draft.kind in Draft.WORDLESS and (begun := _begun(draft)):
+        # The row leads to the ad already started for the shop, and not to a second one.
+        if draft.kind in Draft.WORDLESS and (begun := silence.ad_begun(draft, records)):
             found.append(_chat(begun, []))
-        since = None if draft.kind in Draft.WORDLESS else silence.waits_since(draft)
+        since = None if draft.kind in Draft.WORDLESS else silence.waits_since(draft, records)
         rows.append(
             {
                 **_shop(draft.thread),
@@ -137,16 +140,17 @@ def _draft_rows() -> list[dict[str, Any]]:
                 "text": draft.text,
                 "writing": draft.write_due_since is not None,
                 "edited": draft.edited_at is not None,
+                "basis": drafts.basis_of(draft),
                 "waited": silence.waited_words(since) if since else None,
                 "old_words": _old_words(draft, changed.get(draft.kind), since, hours),
-                "notes": _notes(draft),
+                "notes": _notes(draft, records),
                 "problem": draft.problem or wrong_link,
                 "being_changed": drafts.BEING_CHANGED if draft.pk in changing else "",
                 "sending": draft.send_began_at is not None and not draft.send_problem,
                 "send_problem": draft.send_problem,
                 "may_have_gone": draft.send_began_at is not None and bool(draft.send_problem),
                 "chats": found,
-                "known": _known(draft),
+                "known": _known(draft, records),
                 "page": _page(pages.get(draft.thread_id)),
             }
         )
@@ -168,11 +172,11 @@ def _old_words(
     return said
 
 
-def _notes(draft: Draft) -> list[dict[str, Any]]:
+def _notes(draft: Draft, records: ShopRecords) -> list[dict[str, Any]]:
     """What Julian told AdForge about the shop, oldest first. `older`: for an earlier email."""
     if draft.kind in Draft.WORDLESS:
         return []
-    found = notes.of_draft(draft)
+    found = notes.of_draft(draft, records)
     older = {one.pk for one in found.older}
     return [
         {"id": one.pk, "text": one.text, "at": one.at, "older": one.pk in older}
@@ -180,25 +184,16 @@ def _notes(draft: Draft) -> list[dict[str, Any]]:
     ]
 
 
-def _known(draft: Draft) -> dict[str, str] | None:
+def _known(draft: Draft, records: ShopRecords) -> dict[str, str] | None:
     """What AdForge knows of a silent shop, and the end of it that stands out."""
     if draft.kind == Draft.Kind.VIDEO_OWED:
-        words, end = silence.owed_words(draft.thread)
+        words, end = silence.owed_words(draft.thread, records)
         return {"words": words, "end": end}
     if draft.kind == Draft.Kind.FOLLOW_UP and (
-        video := silence.unanswered_video(draft.thread, silence.quiet_for(draft))
+        video := silence.unanswered_video(draft.thread, silence.quiet_for(draft), records=records)
     ):
-        return {"words": silence.watched_words(video), "end": "No reply, no tap."}
+        return {"words": silence.watched_words(video, records), "end": "No reply, no tap."}
     return None
-
-
-def _begun(draft: Draft) -> Session | None:
-    """The chat this shop's ad was started in after its yes, or after its product was not found,
-    so the row leads there and not to a second ad."""
-    shops = silence.same_shop(draft.thread)
-    no_page = draft.kind == Draft.Kind.NO_PAGE
-    since = draft.made_at if no_page else silence.first_yes_at(shops)
-    return chats.picked_for(shops, since) if since else None
 
 
 def _page(found: tuple[str, str] | None) -> dict[str, Any] | None:
@@ -330,12 +325,14 @@ class Summary(_StaffView):
 
 
 class DraftText(_StaffView):
-    """PUT /api/outreach/drafts/<id>/ {"text", "shown", "problem"}: the email in Julian's own
-    words, and the text and the line under it he started from."""
+    """PUT /api/outreach/drafts/<id>/ {"text", "shown", "problem", "basis"}: the email in Julian's
+    own words, and the text, the line under it and the row's `basis` he started from. A page from
+    before there was a `basis` gives none."""
 
     def put(self, request: Request, draft_id: int) -> Response:
         text, shown, problem = (_text(request, name) for name in ("text", "shown", "problem"))
-        drafts.edit(draft_id, text, shown=shown, problem=problem)
+        basis = _text(request, "basis") if "basis" in request.data else None
+        drafts.edit(draft_id, text, shown=shown, problem=problem, basis=basis)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
