@@ -79,6 +79,7 @@ def test_an_interrupt_is_taken_and_read_by_the_producer_already_working(
     assert chat(api, session_id)[-1] == ("agent", "Got it: a 10 second ad.")
 
 
+@pytest.mark.usefixtures("messages_wait")
 def test_an_interrupt_stops_waiting_when_the_producer_starts_its_next_turn(
     api: APIClient, fake_model: FakeModel, session_id: str, say: Callable[..., None]
 ) -> None:
