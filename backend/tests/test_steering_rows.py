@@ -16,6 +16,7 @@ import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db.models import Sum
 from django.utils import timezone
+from pytest_django import Settings
 from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
@@ -363,12 +364,15 @@ def test_slower_is_answered_with_real_time_speed_and_nothing_is_made(
 
 # --- "Now do my other product" -----------------------------------------------------------------
 
-ANOTHER_AD = "That's another product: start a new ad for that, with the New session button."
 
-
-def test_another_product_is_answered_start_a_new_ad_for_that(
-    producer: ScriptedProducer, watched: Watched, page_read: str, httpserver: HTTPServer
+def test_another_products_link_opens_its_own_chat_and_this_ad_goes_on(
+    producer: ScriptedProducer,
+    watched: Watched,
+    page_read: str,
+    httpserver: HTTPServer,
+    settings: Settings,
 ) -> None:
+    settings.ONE_AD_AT_A_TIME = False
     other = httpserver.url_for("/products/teapot")
     httpserver.expect_request("/products/teapot").respond_with_data(
         f'<html><head><link rel="canonical" href="{other}"></head>'
@@ -378,19 +382,21 @@ def test_another_product_is_answered_start_a_new_ad_for_that(
 
     producer.told(
         f"Now do my other product: {other}",
-        ("read_page", {"link": other, "target_seconds": None}),
-        ANOTHER_AD,
+        ("open_product_chat", {"links": [other]}),
+        "I'm reading it.",
     )
 
-    assert told("read_page")[-1] == {"link": other, "target_seconds": None}
-    call = calls_of("read_page")[-1]
-    assert call.answer == "cant"
-    assert "start a new ad for that" in call.result
-    assert watched.owner_saw() == [("agent", ANOTHER_AD)]
+    # The app looked at the link before the Producer read the message, unasked.
+    assert told("look_at_links")[-1] == {"links": [other], "use": "look"}
+    assert calls_of("open_product_chat")[-1].answer == "made"
+    line = "Your teapot ad is in a new chat. I moved you there."
+    assert watched.owner_saw() == [("notice", line)]
     assert Job.objects.get().product.product_url == page_read
     assert watched.paid_for() == []
     assert (watched.broll_sent(), watched.talking_sent()) == ([], [])
     assert ads()[-1] == watched.ad
+    first = Message.objects.exclude(session=Job.objects.get().session).get(role="user")
+    assert first.text == f"Now do my other product: {other}"
 
 
 # --- "Use the photo with the lid off for scene 2" ----------------------------------------------

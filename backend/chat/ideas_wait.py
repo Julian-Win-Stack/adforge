@@ -16,7 +16,7 @@ from PIL import ImageOps
 
 from adforge import file_store
 from agents import read_progress
-from agents.models import COMPARE_PRODUCT_PAGES, ToolCall
+from agents.models import COMPARE_PRODUCT_PAGES, STILL_READING, ToolCall
 from agents.producer_page import ReadPage
 from jobs.library import PagePhoto
 from jobs.models import ProductPhoto
@@ -39,20 +39,25 @@ def for_session(session: Session) -> dict[str, Any] | None:
     wait, or a newest read that isn't a single page read from its link, or one that failed."""
     if owner_wait.for_poll(session) is None:
         return None
-    call = (
-        ToolCall.objects.filter(session=session, tool__in=(ReadPage.name, COMPARE_PRODUCT_PAGES))
-        .order_by("-created_at", "-pk")
-        .first()
-    )
+    calls = ToolCall.objects.filter(
+        session=session, tool__in=(ReadPage.name, COMPARE_PRODUCT_PAGES)
+    ).order_by("-created_at", "-pk")
+    call = calls.first()
     if call is None or call.tool != ReadPage.name:
         return None
-    finished = call.finished_at is not None
+    # A call answered while its page was still being read isn't the end of the read.
+    finished = call.finished_at is not None and call.asked_about != STILL_READING
     if finished and call.answer != "made":
         return None
     if session.messages.filter(
         role=Message.Role.USER, pasted_page=True, seq__gt=call.read_up_to or 0
     ).exists():
         return None
+    # The facts are kept with the call that started the read, which later ones wait for.
+    for earlier in calls[1:]:
+        if read_progress.facts_of(call) or earlier.asked_about != STILL_READING:
+            break
+        call = earlier
     facts = read_progress.facts_of(call)
     page_done = finished or bool(facts.get(read_progress.PAGE_DONE))
     text_done = finished or bool(facts.get(read_progress.TEXT_DONE))

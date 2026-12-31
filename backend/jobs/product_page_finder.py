@@ -181,6 +181,51 @@ def product_named_at(link: str) -> FoundProduct | None:
     return product if is_products and _same_site(product.link, link) else None
 
 
+@dataclass(frozen=True)
+class LookedAt:
+    """What a link in a chat leads to. `product` when its page is one product's own, named as
+    far as the page tells. `addresses` is every address of the page: the link, where it
+    answered from and the one it names as its own. `told` is false when the site didn't let
+    the app look, so the page may still be a product's."""
+
+    product: FoundProduct | None
+    addresses: tuple[str, ...]
+    told: bool = True
+
+
+def look_at(link: str) -> LookedAt:
+    """What the link a shop owner sent leads to, by one plain download, which costs nothing.
+    A page that turned us away or is down just now is a product's when its address is one a
+    product has. Raises NotOpened for a link that opens no page."""
+    try:
+        got = _downloaded(page.product_link(link), ())
+        product, is_products = _read(got)
+        canonical = page.parse(got).canonical
+    except (page.PageRefused, OutsideServiceDown) as error:
+        logger.info("%s could not be read: %s", link, error)
+        if not _has_a_products_address(link):
+            return LookedAt(None, (link,), told=False)
+        return LookedAt(FoundProduct(link=_without_tracking(link), name="", photo=""), (link,))
+    except _UNREADABLE as error:
+        raise NotOpened(str(error)) from error
+    addresses = tuple(dict.fromkeys(each for each in (link, got.final_url, canonical) if each))
+    if not is_products and not _has_a_products_address(got.final_url):
+        return LookedAt(None, addresses)
+    return LookedAt(product, addresses)
+
+
+# The addresses shops and marketplaces give one product's own page: /products/x (Shopify),
+# /product/x, /p/x, /listing/1 (Etsy), /dp/B0 and /gp/product/B0 (Amazon), /itm/1 (eBay),
+# /ip/x/1 (Walmart), /item/x.
+_A_PRODUCTS_ADDRESS = re.compile(
+    r"/(?:products?|p|listing|dp|gp/product|itm|ip|items?)/[^/]+", re.IGNORECASE
+)
+
+
+def _has_a_products_address(link: str) -> bool:
+    return bool(_A_PRODUCTS_ADDRESS.search(urlsplit(link).path))
+
+
 _PRODUCT_ADDRESS = re.compile(r"/products?/[^/]+", re.IGNORECASE)
 
 

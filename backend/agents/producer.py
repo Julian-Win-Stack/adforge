@@ -1,6 +1,7 @@
 """The Producer: what the agent is told and which tools it may call."""
 
 # Explicit aliases keep the names callers could import before the tools were split.
+from collections.abc import Sequence
 from decimal import Decimal as Decimal
 from typing import Any as Any
 from typing import Literal as Literal
@@ -139,6 +140,7 @@ from .one_agent_pictures import (
     UseShopPhoto,
 )
 from .one_agent_scenes import DrawScenePicture, SetOwnerPart
+from .other_products import FindProduct, LookAtLinks, OpenProductChat
 from .owner_footage import UseOwnerFootage
 from .plan_card import ChangeIdeas, OneAgentShowPlanCard, TakeOwnersIdea
 from .plan_tools import OneAgentWritePlan
@@ -283,12 +285,23 @@ class ReadTips(Tool):
         raise Refused("choose a tip file from " + ", ".join(names) + ".")
 
 
+def _edited_reply(session: Session, says: str, tools: Sequence[str]) -> str:
+    """What the owner sees of the Producer's words. None when the turn hands them to the app
+    about another product: the app shows it or says its one line, so there is one answer."""
+    if {OpenProductChat.name, FindProduct.name} & set(tools):
+        return ""
+    return second_go.drop_second_go(session, says, tools)
+
+
 PRODUCER = Agent(
     name="producer",
     purpose="produce",
     instructions=f"{INSTRUCTIONS}\n{hard_limits()}\n{current_limits()}",
     tools=[
         ReadPage,
+        LookAtLinks,
+        OpenProductChat,
+        FindProduct,
         OneAgentCompareProductPages,
         JoinProductPage,
         UsePhotos,
@@ -351,6 +364,6 @@ PRODUCER = Agent(
     pausable=True,
     asks_again=True,
     holds_the_turn=note_photos.hold_the_turn,
-    edits_the_reply=second_go.drop_second_go,
+    edits_the_reply=_edited_reply,
     tool_guidance=one_agent_guidance.TOOLS,
 )

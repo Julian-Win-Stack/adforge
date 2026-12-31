@@ -46,10 +46,14 @@ def give_page_once(session: Session, conversation: Sequence[Happened]) -> bool:
     has none and no pasted-page note asks for see_page (#1390). Covers a chat summarized
     before the page went into the summary recovery note, and a read whose answer had no page
     (no product photo yet). Says whether a note was added."""
+    from .page_reads import owed
     from .producer_summary import with_summaries
 
     product = Product.objects.filter(session=session).first()
     if product is None or not product.page_text:
+        return False
+    # The app's own call hands the page over next.
+    if owed(session) is not None:
         return False
     shown = with_summaries(session, conversation)
     if holds_the_page(shown):

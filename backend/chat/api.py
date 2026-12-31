@@ -31,6 +31,7 @@ from agents import (
     card_picks,
     dropped_ads,
     one_agent_scenes,
+    own_chats,
     page_panel,
     pause,
     plan_card,
@@ -374,6 +375,7 @@ class MessageSerializer(serializers.ModelSerializer[Message]):
     question = serializers.SerializerMethodField()
     watch = serializers.SerializerMethodField()
     plan_card = serializers.SerializerMethodField()
+    other_product = serializers.SerializerMethodField()
 
     class Meta:
         model = Message
@@ -394,6 +396,7 @@ class MessageSerializer(serializers.ModelSerializer[Message]):
             "wants_pasted_page",
             "wants_more_photos",
             "wants_more_ads",
+            "other_product",
             "plan_card",
             "answers_plan_card",
         ]
@@ -437,6 +440,24 @@ class MessageSerializer(serializers.ModelSerializer[Message]):
         if message.plan_card is None:
             return None
         return plan_card.shown(message.plan_card)
+
+    def get_other_product(self, message: Message) -> dict[str, object] | None:
+        """The other product the message is about: its photo, its name, and its chat's id once
+        that is open. `full_chat` when it is this full chat's own product."""
+        other = message.other_product
+        if other is None:
+            return None
+        opened = other.opened_chat
+        if opened and not Session.objects.filter(pk=opened, deleted_at=None).exists():
+            opened = None
+        return {
+            "id": other.pk,
+            "name": other.name,
+            "photo": other.photo,
+            "link": other.link,
+            "full_chat": other.full_chat,
+            "opened": str(opened) if opened else None,
+        }
 
     def get_watch(self, message: Message) -> dict[str, object] | None:
         """The scene and exact clip the notice asks the owner to watch, if it has one."""
@@ -1221,6 +1242,7 @@ def session_messages(request: Request, session_id: str) -> Response:
             "tries_of__scene",
             "plan_card",
             "answers_plan_card",
+            "other_product",
             "sent_by",
         )
         .prefetch_related("attachments__clip__job", "passages", "marked_video__fixes")
@@ -1510,6 +1532,20 @@ def send_message_now(request: Request, session_id: str, seq: int) -> Response:
     return Response(MessageSerializer(message, context={"request": request}).data)
 
 
+@api_view(["POST"])
+@staff_take_over
+def open_other_product(request: Request, session_id: str, other_id: int) -> Response:
+    """Open the chat of another product this one showed, or of a full chat's own product, and
+    say which chat it is. Pressed again it gives the same chat."""
+    found = _session_for_view(request, session_id)
+    get_object_or_404(found.other_products, pk=other_id)
+    try:
+        opened = own_chats.open_chat(found, other_id, pressed_by=signed_in(request))
+    except own_chats.NotOpened as refused:
+        return Response(refused.body, status=status.HTTP_409_CONFLICT)
+    return Response({"session": str(opened)}, status=status.HTTP_201_CREATED)
+
+
 def _scene_plan_revisions(session: Session) -> dict[int, int]:
     """The latest saved replan checkpoint for each ad, even if still wrapping up."""
     rows = (
@@ -1627,6 +1663,8 @@ def _send(session: Session, sending: SendSerializer, actor: User) -> Response:
             checked.save(message)
         if sending.validated_data["send_now"] and not pasted:
             send_now.send_now(session, message)
+        elif not pasted:
+            send_now.read_at_once(session, message)
         # Whatever they sent, their message ends the pause: the producer reads it first.
         pause.clear(session, message)
         producer_summary.tell_owner_if_summarizing(session)

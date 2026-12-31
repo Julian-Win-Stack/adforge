@@ -35,7 +35,7 @@ from accounts.models import (
     SignUpLink,
 )
 from chat import messages
-from chat.models import Attachment, Message, Session, SharedVideo
+from chat.models import Attachment, Message, OtherProduct, Session, SharedVideo
 from chat.sharing import watch_link
 from jobs.models import Job, OwnerQuestion, PlanCard, ProducedItem
 from outreach import sorting
@@ -903,8 +903,18 @@ def _saved_lines(user: User, person: Person, chats: dict[uuid.UUID, Session]) ->
         lines.append(
             Line(person.shop_link.made_at, "shop_link_made", "staff", "Their own link was made")
         )
+    opened_by_the_app = {
+        other.opened_chat: other.name or other.link
+        for other in OtherProduct.objects.filter(app_opened=True, opened_chat__in=list(chats))
+    }
     for chat in chats.values():
-        lines.append(Line(chat.created_at, "chat_opened", "owner", "Started a chat", None, chat.pk))
+        if (product := opened_by_the_app.get(chat.pk)) is not None:
+            told = f"The app opened a new chat for another product: {product}"
+            lines.append(Line(chat.created_at, "app_opened_chat", "app", told, None, chat.pk))
+        else:
+            lines.append(
+                Line(chat.created_at, "chat_opened", "owner", "Started a chat", None, chat.pk)
+            )
         if chat.deleted_at:
             lines.append(
                 Line(chat.deleted_at, "chat_hidden", "owner", "Deleted the chat", None, chat.pk)

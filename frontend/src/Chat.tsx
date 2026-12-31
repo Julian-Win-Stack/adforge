@@ -18,7 +18,9 @@ import {
   pauseSession,
   startSession,
   type Attachment,
+  openOtherProduct,
   type Message,
+  type OtherProduct,
   type CardState,
   type PlanCard,
   type PlanCardAnswer,
@@ -57,6 +59,7 @@ import { NoticeRow, TriesView, groupNotices, joinStarts } from "./ChatNotices";
 import { Composer } from "./Composer";
 import { AskForMoreAds, LimitStop, OpenOfferPage } from "./FreeAdsStop";
 import { goTo } from "./goTo";
+import { OpenOtherProduct } from "./OtherProductCard";
 import { PictureProgressFrames } from "./PictureProgress";
 import { initialPictureActivity, updatePictureActivity } from "./pictureProgress";
 import { RepliesProvider } from "./Passages";
@@ -111,6 +114,7 @@ export function Chat({
   onStaffStatusesChanged,
   onToSend,
   onOpenChat,
+  onNewChat,
   onActivity,
   back,
   startWith = "",
@@ -163,6 +167,8 @@ export function Chat({
   /** Staff only: opens To send. */
   onToSend?: () => void;
   onOpenChat?: (sessionId: string) => void;
+  /** Goes to a chat the app opened for another product, which the chat list may not have yet. */
+  onNewChat?: (sessionId: string) => void;
   /** Staff only: opens Activity on a shop's account. */
   onActivity?: (person: number) => void;
   /** Staff only: the way back to the page this chat was opened from. */
@@ -355,6 +361,15 @@ export function Chat({
    * later, a finished ad opens the panel unless the owner closed it, and a note the app
    * suggests or tries it shows open the panel on their scene. */
   const arrived = useEffectEvent((fresh: Message[], opening: boolean) => {
+    // The app opened a chat for another product while its owner was here: they go with it. The
+    // first, when it opened several.
+    const moved = fresh.find(
+      (message) => message.role === "notice" && message.other_product?.opened,
+    )?.other_product?.opened;
+    if (moved && !opening && !someoneElses && onNewChat) {
+      onNewChat(moved);
+      return;
+    }
     const finished = fresh.flatMap((message) =>
       message.attachments
         .filter((attachment) => isFinishedAd(message, attachment))
@@ -510,6 +525,11 @@ export function Chat({
       pollNow.current = () => {};
     };
   }, [sessionId]);
+
+  async function goToOther(product: OtherProduct) {
+    if (sessionId === null) return;
+    onNewChat?.(product.opened ?? (await openOtherProduct(sessionId, product.id)));
+  }
 
   /** The owner answered: the chat no longer waits on them. */
   function ownerSent() {
@@ -1379,17 +1399,19 @@ export function Chat({
   return (
     <AskForMoreAds.Provider value={sessionId && !someoneElses ? askMoreAds : null}>
       <OpenOfferPage.Provider value={sessionId && !someoneElses ? openOfferPage : null}>
-        <RepliesProvider messages={messages}>
-          {chat}
-          {markFix && (
-            <MarkFixPanel
-              source={markFix.source}
-              trigger={markFix.trigger}
-              onClose={() => setMarkFix(null)}
-              onSend={(fixes, photos, photoFixes) => send("", photos, { fixes, photoFixes })}
-            />
-          )}
-        </RepliesProvider>
+        <OpenOtherProduct.Provider value={sessionId && onNewChat ? goToOther : null}>
+          <RepliesProvider messages={messages}>
+            {chat}
+            {markFix && (
+              <MarkFixPanel
+                source={markFix.source}
+                trigger={markFix.trigger}
+                onClose={() => setMarkFix(null)}
+                onSend={(fixes, photos, photoFixes) => send("", photos, { fixes, photoFixes })}
+              />
+            )}
+          </RepliesProvider>
+        </OpenOtherProduct.Provider>
       </OpenOfferPage.Provider>
     </AskForMoreAds.Provider>
   );

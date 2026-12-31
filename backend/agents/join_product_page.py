@@ -27,7 +27,7 @@ from jobs.library import LibraryEntry
 from jobs.models import Job, Product
 from jobs.work import keep_attached_photo, note_face
 
-from . import producer_comparison
+from . import other_products, producer_comparison
 from .loop import Failed, Refused, Tool, ToolResult
 from .models import JOIN_PRODUCT_PAGE, ToolCall
 from .producer_common import _owner_photos, _with_product_page, listed_numbers
@@ -85,6 +85,7 @@ class JoinProductPage(Tool):
         job = _with_product_page(call, "a second item is joined to its product")
         if not self.link.strip():
             return self._from_owner_photos(call, job)
+        other_products.settled_here(call.session, [self.link])
         product = job.product
         own = (product.product_url, product.page_final_url, product.page_canonical_url)
         try:

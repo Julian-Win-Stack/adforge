@@ -15,6 +15,7 @@ urlpatterns = [
         "sessions/<uuid:session_id>/messages/<int:seq>/attachments/<int:position>/share/",
         sharing.share,
     ),
+    path("sessions/<uuid:session_id>/other-products/<int:other_id>/open/", api.open_other_product),
     path("sessions/<uuid:session_id>/ad-links/", ad_links.copy_ad_links),
     path("sessions/<uuid:session_id>/pause/", api.pause_session),
     path("sessions/<uuid:session_id>/notes/", notes.session_note),
