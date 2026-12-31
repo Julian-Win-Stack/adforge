@@ -5,7 +5,7 @@ import { onCallAnswered, onCallFailed } from "./api";
 import { pageId } from "./lastTouch";
 import { cut, NAME_LIMIT } from "./pageNames";
 import { cutPath, withCutAddresses } from "./pagePaths";
-import { queue, swallow, type Recording, type Row } from "./pageSeen";
+import { listen, queue, swallow, visible, type Recording, type Row } from "./pageSeen";
 
 const SAID_LIMIT = 200;
 /** The same failed call is one row for this long, so staff's alerts still see one that goes on. */
@@ -74,9 +74,36 @@ export function startCalls(now: Recording) {
   }
 
   now.stops.push(onCallFailed(swallow(failed)));
+  // A phone freezes a page that isn't on screen, so an answer can wait there for minutes with
+  // nobody watching: only the time on screen makes a call slow.
+  const away: { from: number; to: number }[] = [];
+  let left = visible() ? null : Date.now();
+  listen(
+    now,
+    "visibilitychange",
+    swallow(() => {
+      if (!visible()) {
+        left ??= Date.now();
+      } else if (left !== null) {
+        away.push({ from: left, to: Date.now() });
+        left = null;
+      }
+    }),
+  );
+
+  function onScreen(ms: number) {
+    const until = Date.now();
+    const looks = left === null ? away : [...away, { from: left, to: until }];
+    return looks.reduce(
+      (rest, one) => rest - Math.max(0, one.to - Math.max(one.from, until - ms)),
+      ms,
+    );
+  }
+
   now.stops.push(
     onCallAnswered(
-      swallow((method: string, url: string, ms: number, status: number) => {
+      swallow((method: string, url: string, took: number, status: number) => {
+        const ms = onScreen(took);
         if (ms < SLOW_MS) return;
         queue({ kind: "slow_call", method, path: cutPath(url), ms: Math.round(ms), status });
       }),
