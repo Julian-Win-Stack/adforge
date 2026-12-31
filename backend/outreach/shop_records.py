@@ -107,7 +107,7 @@ class ShopRecords:
     def _done_drafts(self) -> dict[str, list[DoneDraft]]:
         found = (
             Draft.objects.filter(thread__in=self._shop_of)
-            .exclude(state=Draft.State.WAITING)
+            .filter(state__in=[Draft.State.SENT, Draft.State.SKIPPED])
             .values_list("thread_id", "kind", "state", "last_message__at")
         )
         return self._by_shop((DoneDraft(*one) for one in found), lambda draft: draft.thread_id)

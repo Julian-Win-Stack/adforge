@@ -1,6 +1,8 @@
 """The outreach's work in the background."""
 
 import logging
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 
 from celery import shared_task
 
@@ -42,6 +44,8 @@ _FOLLOW_UPS_LOCK = 20206
 _WRONG_LINKS_LOCK = 20205
 # The worker makes the ads too, so many drafts at once wait for each other, not the ads for them.
 _WRITTEN_AT_ONCE = 5
+# The places for those: a writing holds one of them.
+_WRITE_PLACE_LOCK = 20207
 
 
 @shared_task
@@ -130,19 +134,54 @@ def keep_drafts() -> None:
     with try_one_at_a_time(_DRAFTS_LOCK, "all") as ours:
         if ours:
             drafts.keep()
-    # One being written is still due, so it takes one of the places.
+    # Each one written starts the next (write_draft), so these only begin the writing, or begin it
+    # again after a worker stopped. One that finds no free place ends at once.
     newest = drafts.due().order_by("-write_due_since", "-pk")
     for pk in newest.values_list("pk", flat=True)[:_WRITTEN_AT_ONCE]:
         write_draft.apply_async((pk,), expires=_UNTIL_NEXT_CHECK)
 
 
 @shared_task
-def write_draft(draft_id: int) -> None:
-    """Write one draft (draft_writing.py)."""
-    with try_one_at_a_time(_WRITE_LOCK, str(draft_id)) as ours:
-        link = draft_writing.write(draft_id) if ours else None
+def write_draft(draft_id: int, tried: Sequence[int] = ()) -> None:
+    """Write one draft (draft_writing.py), then have the next one written, so that five are being
+    written until none wait. Each is a task of its own, so the work on the ads gets its turn in
+    between. `tried` are the drafts this row of tasks already came to and that still wait: only
+    the next `keep_drafts` tries them again."""
+    link = None
+    place = False
+    try:
+        with _place_to_write() as place:
+            if place:
+                with try_one_at_a_time(_WRITE_LOCK, str(draft_id)) as ours:
+                    link = draft_writing.write(draft_id) if ours else None
+    finally:
+        if place:
+            _write_next([*tried, draft_id])
     if link is not None:
         find_shop_link_product.delay(link.pk)
+
+
+@contextmanager
+def _place_to_write() -> Iterator[bool]:
+    """Hold one of the places for a writing, or say there is none free."""
+    for number in range(_WRITTEN_AT_ONCE):
+        with try_one_at_a_time(_WRITE_PLACE_LOCK, str(number)) as free:
+            if free:
+                yield True
+                return
+    yield False
+
+
+def _write_next(tried: list[int]) -> None:
+    """Queue the newest draft that waits to be written and that nobody is writing."""
+    tried = list(drafts.due().filter(pk__in=tried).values_list("pk", flat=True))
+    newest = drafts.due().exclude(pk__in=tried).order_by("-write_due_since", "-pk")
+    for pk in newest.values_list("pk", flat=True):
+        with try_one_at_a_time(_WRITE_LOCK, str(pk)) as free:
+            pass
+        if free:
+            write_draft.apply_async((pk, tried) if tried else (pk,), expires=_UNTIL_NEXT_CHECK)
+            return
 
 
 @shared_task

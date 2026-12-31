@@ -74,6 +74,7 @@ def keep() -> None:
         *_unanswered(),
         *silence.due(),
         *Draft.objects.filter(state=State.WAITING).values_list("thread_id", flat=True),
+        *_put_away_for_a_no(),
     }
     for thread_id in sorted(threads):
         try:
@@ -108,6 +109,7 @@ def keep_thread(thread_id: int, shops: chats.Shops | None = None) -> None:
             for draft in [*waiting.values(), *held.values()]:
                 if not _under_way(draft):
                     draft.delete()
+            thread.drafts.filter(state=State.PUT_AWAY).delete()
             return
         shops = shops or chats.Shops()
         if Kind.VIDEO_READY not in held:
@@ -141,6 +143,16 @@ def said_no(thread: OutreachThread) -> bool:
     )
 
 
+def _put_away_for_a_no() -> QuerySet[Draft, int]:
+    """The threads with an email put away for a shop that said no since."""
+    no = OutreachThread.objects.filter(
+        shop_email__iexact=OuterRef("thread__shop_email"), never_write=True
+    )
+    return Draft.objects.filter(Exists(no), state=State.PUT_AWAY).values_list(
+        "thread_id", flat=True
+    )
+
+
 def being_read(threads: QuerySet[OutreachThread]) -> bool:
     """Whether a shop's email in these threads is not sorted yet. It may be a no, or a ticket
     robot's, so nothing is decided until it is."""
@@ -163,14 +175,13 @@ def _keep_video(thread: OutreachThread, draft: Draft | None, shops: chats.Shops)
     elif len(counting) != 1 or newer_holding(found, counting[0]):
         # None, a question for Julian (to_ask), or an ad being made again.
         if draft:
-            draft.delete()
+            _take_off(draft)
         return
     elif draft and of_draft != asked:
-        draft.delete()
+        _take_off(draft)
         draft = None
     if draft is None:
-        _start_video(thread, counting, picked=False)
-        return
+        draft = _start_video(thread, counting, picked=False)
     files = [video.file for one in counting for video in one.videos]
     if files != [video["file"] for video in draft.videos]:
         _new_videos(draft, counting, files)
@@ -204,7 +215,22 @@ def newer_holding(found: list[chats.Chat], one: chats.Chat) -> chats.Chat | None
     return next((other for other in newer if not other.left_out and not other.sent), None)
 
 
-def _start_video(thread: OutreachThread, chosen: list[chats.Chat], *, picked: bool) -> None:
+def _take_off(draft: Draft) -> None:
+    """Take a video email off To send. Julian's own words are never deleted: they are put away."""
+    if draft.edited_at:
+        draft.state = State.PUT_AWAY
+        draft.save(update_fields=["state"])
+    else:
+        draft.delete()
+
+
+def _start_video(thread: OutreachThread, chosen: list[chats.Chat], *, picked: bool) -> Draft:
+    """The email with these chats' ads: the one in Julian's own words that was put away, as he
+    left it (`keep` puts in the ads as they are now), else a new one to write."""
+    if draft := _put_away(thread, {one.session.pk for one in chosen}):
+        draft.thread, draft.state, draft.picked = thread, State.WAITING, picked
+        draft.save(update_fields=["thread", "state", "picked"])
+        return draft
     draft = Draft.objects.create(
         thread=thread,
         kind=Kind.VIDEO_READY,
@@ -213,6 +239,22 @@ def _start_video(thread: OutreachThread, chosen: list[chats.Chat], *, picked: bo
         write_due_since=timezone.now(),
     )
     draft.sessions.set([one.session for one in chosen])
+    return draft
+
+
+def _put_away(thread: OutreachThread, sessions: set[UUID]) -> Draft | None:
+    """The newest email put away for exactly these chats, in any thread with the shop."""
+    away = Draft.objects.filter(
+        thread__in=silence.same_shop(thread), kind=Kind.VIDEO_READY, state=State.PUT_AWAY
+    )
+    return next(
+        (
+            draft
+            for draft in away.order_by("-edited_at", "-pk").prefetch_related("sessions")
+            if {one.pk for one in draft.sessions.all()} == sessions
+        ),
+        None,
+    )
 
 
 def _new_videos(draft: Draft, chosen: list[chats.Chat], files: list[str]) -> None:

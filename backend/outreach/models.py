@@ -445,6 +445,9 @@ class Draft(models.Model):
         WAITING = "waiting", "Waiting"
         SENT = "sent", "Sent"
         SKIPPED = "skipped", "Skipped"
+        # A video email in Julian's own words whose chat isn't ready now. It waits again once
+        # the same chat is (drafts.py:_start_video).
+        PUT_AWAY = "put_away", "Put away"
 
     thread = models.ForeignKey(OutreachThread, on_delete=models.CASCADE, related_name="drafts")
     kind = models.CharField(max_length=20, choices=Kind.choices)
