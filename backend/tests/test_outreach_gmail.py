@@ -25,9 +25,9 @@ from django.utils import timezone
 from pytest_django import Settings as SettingsWrapper
 
 from chat.models import Session
-from outreach import chats, gmail, gmail_follower, mailboxes, tasks
+from outreach import chats, drafts, gmail, gmail_follower, mailboxes, tasks
 from outreach.errors import MailboxDown, NotSent
-from outreach.models import Mailbox, OutreachMessage, OutreachThread, SideThread
+from outreach.models import Draft, Mailbox, OutreachMessage, OutreachThread, SideThread
 from tests import fake_gmail
 from tests.conftest import signed_in_client
 from tests.fake_gmail import ADDRESS, PASSWORD, FakeGmail
@@ -837,7 +837,8 @@ def test_nothing_goes_out_before_a_reply_elsewhere_was_looked_for(fake: FakeGmai
     [
         ("shop@gmail.com", "shop@gmail.com", True),
         ("shop@gmail.com", "someone@gmail.com", False),
-        ("shop@yahoo.ca", "someone@yahoo.ca", False),
+        ("shop@yahoo.com.br", "someone@yahoo.com.br", False),
+        ("shop@comcast.net", "someone@comcast.net", False),
     ],
 )
 def test_on_a_public_mail_service_only_the_shops_own_address_counts(
@@ -882,9 +883,85 @@ def test_an_answer_never_goes_under_a_machines_email_in_a_thread_of_its_own(
     fake.put(SIDE, "no-reply@bluelamps.example", ADDRESS, "We got it", subject="Re: Blue lamp")
     mailboxes.check(an_account())
     OutreachMessage.objects.filter(sender="shop").update(pile="machine")
-    mailboxes.reply(OutreachThread.objects.get(), "Hi")
+    # As Send on a draft does: it names the reply that To send shows, here the machine's.
+    thread = OutreachThread.objects.get()
+    draft = Draft.objects.create(
+        thread=thread,
+        kind=Draft.Kind.ASKED_FOR,
+        text="Hi",
+        written_at=timezone.now(),
+        last_message=drafts.newest_message(thread),
+    )
+    drafts.send(draft.pk, "Hi", User.objects.create_user("staff@example.com", is_staff=True))
     mail = message_from_bytes(fake.mails[-1].raw)
     assert (mail["To"], mail["In-Reply-To"]) == (SHOP, "<1@mail.example>")
+    # No email of the machine's thread among them either.
+    assert mail["References"] == "<1@mail.example>"
+
+
+@pytest.mark.django_db
+def test_an_old_reply_put_aside_stops_a_send_and_comes_in_later(fake: FakeGmail) -> None:
+    fake.put(THREAD, ME, SHOP, FIRST).at -= timedelta(days=30)
+    fake.put(SIDE, SHOP, ADDRESS, "No, stop", subject="Re: Blue lamp").at -= timedelta(days=9)
+    fake.stuck = {2}
+    mailbox = an_account()
+    mailboxes.check(mailbox)
+    with pytest.raises(MailboxDown):
+        mailboxes.refresh(OutreachThread.objects.get())
+    # Also when Gmail numbered its mail anew meanwhile, or not.
+    fake.stuck = set()
+    mailboxes.check(mailbox)
+    assert sides() == ["No, stop"]
+    OutreachMessage.objects.filter(sender="shop").delete()
+    SideThread.objects.all().delete()
+    fake.numbering += 1
+    mailboxes.check(mailbox)
+    assert sides() == ["No, stop"]
+
+
+@pytest.mark.django_db
+def test_a_thread_cut_short_while_it_joins_loses_no_email(
+    fake: FakeGmail, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake.put(THREAD, ME, SHOP, FIRST)
+    for text in ("Yes", "And in red?"):
+        fake.put(SIDE, SHOP, ADDRESS, text, subject="Re: Blue lamp")
+    mailbox = an_account()
+    real = gmail._keep
+
+    def cut(*given: Any) -> None:
+        if given[2].text != FIRST:
+            raise gmail.GmailError("cut")
+        real(*given)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(gmail, "_keep", cut)
+        mailboxes.check(mailbox)
+    assert (SideThread.objects.count(), sides()) == (1, [])
+    mailboxes.check(mailbox)
+    assert sides() == ["Yes", "And in red?"]
+
+
+@pytest.mark.django_db
+def test_every_address_a_shop_writes_from_is_asked_for(fake: FakeGmail) -> None:
+    for number in range(gmail._SENDERS_A_SEARCH + 1):
+        fake.put(number + 1, ME, f"a@shop{number}.example", FIRST).at -= timedelta(days=1)
+    last = gmail._SENDERS_A_SEARCH + 1
+    # She answers from her own address, elsewhere than the shop's site.
+    fake.put(last, "anne@people.example", ADDRESS, "Hello")
+    fake.put(SIDE, "anne@people.example", ADDRESS, "Yes", subject="Re: Blue lamp")
+    mailboxes.check(an_account())
+    assert SideThread.objects.get().thread.external_id == str(last)
+
+
+@pytest.mark.django_db
+def test_an_account_connected_again_during_a_send_stops_it(fake: FakeGmail) -> None:
+    fake.put(THREAD, ME, SHOP, FIRST)
+    mailboxes.check(an_account())
+    thread = OutreachThread.objects.select_related("mailbox").get()
+    mailboxes.connect_gmail(ADDRESS, PASSWORD)
+    with pytest.raises(MailboxDown):
+        mailboxes.refresh(thread)
 
 
 @pytest.mark.django_db
@@ -901,6 +978,13 @@ def test_a_search_gmail_refuses_does_not_stop_the_rest(
     mailboxes.check(mailbox)
     mailbox.refresh_from_db()
     assert mailbox.last_checked_at is not None and mailbox.replies_searched_at is None
+
+    # A dead connection does stop it, so that Connections says so in the end.
+    with monkeypatch.context() as patched, gmail.Inbox(ADDRESS, PASSWORD) as inbox:
+        answers = [inbox.look(), gmail.GmailError("no")]
+        patched.setattr(inbox, "look", MagicMock(side_effect=answers))
+        with pytest.raises(gmail.GmailError):
+            gmail.take_in_new(mailbox, inbox)
     # A send is another matter: it waits.
     with pytest.raises(MailboxDown):
         mailboxes.refresh(OutreachThread.objects.get())
