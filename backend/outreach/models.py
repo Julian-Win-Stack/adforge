@@ -61,6 +61,14 @@ class Mailbox(models.Model):
         editable=False,
         help_text="When all of its mail had been searched for outreach threads. Blank: not yet.",
     )
+    # Gmail only (gmail.py, "Replies outside their thread").
+    replies_searched_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="When its mail was last searched for shops' replies in Gmail threads of their "
+        "own. Blank: never.",
+    )
     sender_name = models.CharField(
         max_length=200, blank=True, help_text="The name his emails from this Gmail account carry."
     )
@@ -131,7 +139,10 @@ class OutreachThread(models.Model):
         max_length=300, blank=True, help_text="The rough product name in Julian's first email."
     )
     open_url = models.URLField(
-        max_length=1000, blank=True, help_text="Where Open thread goes: Instantly or Gmail."
+        max_length=1000,
+        blank=True,
+        help_text="Where Open thread goes: Instantly, or the Gmail thread with "
+        "the shop's newest email.",
     )
     subject = models.CharField(
         max_length=998, blank=True, help_text="A reply goes out under the same subject."
@@ -172,6 +183,31 @@ class OutreachThread(models.Model):
         return self.shop_name or self.shop_email
 
 
+class SideThread(models.Model):
+    """Another Gmail thread of the same conversation: a helpdesk's answer doesn't say which email
+    it answers, so Gmail puts it in a thread of its own. Its emails are kept in the shop's
+    OutreachThread, and an answer to one of them goes out in this one."""
+
+    mailbox = models.ForeignKey(Mailbox, on_delete=models.PROTECT, related_name="side_threads")
+    external_id = models.CharField(max_length=255, help_text="The thread's own id in Gmail.")
+    thread = models.ForeignKey(
+        OutreachThread, on_delete=models.CASCADE, related_name="side_threads"
+    )
+    subject = models.CharField(
+        max_length=998, blank=True, help_text="An answer in it goes out under this subject."
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["mailbox", "external_id"], name="one_side_thread_per_external_id"
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.thread}, {self.subject}"
+
+
 class OutreachMessage(models.Model):
     """One email of an outreach thread."""
 
@@ -182,6 +218,14 @@ class OutreachMessage(models.Model):
     thread = models.ForeignKey(OutreachThread, on_delete=models.CASCADE, related_name="messages")
     external_id = models.CharField(
         max_length=998, help_text="The email's own id in Instantly, or its Message-ID."
+    )
+    side_thread = models.ForeignKey(
+        SideThread,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="messages",
+        help_text="The other Gmail thread it sits in. Blank: the thread's own.",
     )
     sender = models.CharField(max_length=10, choices=Sender.choices)
     text = models.TextField(blank=True)
