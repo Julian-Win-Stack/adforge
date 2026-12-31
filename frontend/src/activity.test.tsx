@@ -12,6 +12,8 @@ import type {
   ActivityStep,
   ActivityVideo,
   RowGroup,
+  SentDays,
+  SentRow,
   SentVideo,
   ShopChat,
   ShopChatMessage,
@@ -279,6 +281,71 @@ const WHOLE: WholeShop = {
   person: SHOP,
   no_person: null,
   cant_know: ["A person who opened it on a phone and a laptop counts as two people."],
+};
+
+const SENT_ROW: SentRow = {
+  key: COPPERLINE.key,
+  name: "Copperline",
+  reason: null,
+  nth: 2,
+  typed_by_hand: true,
+  sent: "3:48 PM · Instantly",
+  app: null,
+};
+const QUIET_DAY = {
+  sent: 1,
+  opened: 0,
+  watched: 0,
+  end: 0,
+  pressed_download: 0,
+  answered: 0,
+  started_after: 0,
+};
+/** Copperline opened Monday's video; eight shops didn't open Wednesday's. */
+const DAYS: SentDays = {
+  days: [
+    {
+      day: "2026-12-16",
+      name: "Wed Dec 16",
+      counts: { ...QUIET_DAY, sent: 8 },
+      note: "",
+      opened: [],
+      not_opened: Array.from({ length: 8 }, (_, index) => ({
+        ...SENT_ROW,
+        key: `shop:${index}`,
+        name: `Quiet shop ${index + 1}`,
+        nth: 1,
+        typed_by_hand: false,
+      })),
+    },
+    {
+      day: "2026-12-14",
+      name: "Mon Dec 14",
+      counts: { ...QUIET_DAY, opened: 1, watched: 1 },
+      note: "Opens were not recorded before Dec 16.",
+      opened: [
+        {
+          ...SENT_ROW,
+          did: {
+            words: "Watched 0:12 of 0:19",
+            furthest: 12,
+            length: 19,
+            warn: false,
+            more: ["2 people"],
+          },
+          first_open: { at: "4:39 PM", after: "51 min after", more: ["on a phone"] },
+          app: { words: "In the app · stopped at ", bold: "Paid", after: "not since this email" },
+          thread: "https://mail.example/thread-1",
+          links: [{ name: "Ad 1", page: "https://app.example/watch/abc" }],
+        },
+      ],
+      not_opened: [],
+    },
+  ],
+  no_email: {
+    videos: 2,
+    shops: [{ name: "Birch & Bloom", made: "Dec 13", videos: 2, opened: 1 }],
+  },
 };
 
 const SHOP_CHATS: Omit<ShopChat, "own">[] = [
@@ -580,6 +647,7 @@ function fakeBackend({ staff, now }: { staff: boolean; now?: "whole" | "paged" }
         not_confirmed: [{ email: "waiting@example.com", at: "2026-12-16T10:30:05Z" }],
       });
     }
+    if (path === "/api/activity/shops/days/") return Response.json(DAYS);
     if (path === "/api/activity/shops/one/") {
       if (![COPPERLINE.key, "account:12"].includes(asked.searchParams.get("key")!)) {
         return Response.json({ detail: "Not found." }, { status: 404 });
@@ -1182,4 +1250,77 @@ test("the Sign-up links tab lists each link, and a row unfolds its opens", async
   const links = within(await dialog.findByRole("table", { name: "Sign-up links" }));
   await user.click(links.getByRole("button", { name: "one-person link" }));
   expect(links.getByText(/phone · Safari/).textContent).toBe("Dec 15, 9:49:00 PM · phone · Safari");
+});
+
+/** Activity on By day. */
+async function byDay(user: ReturnType<typeof setup>) {
+  const { dialog } = await shopsList();
+  await user.click(dialog.getByRole("tab", { name: "By day" }));
+  return dialog;
+}
+
+test("By day opens on the newest day, and a press on a day's head opens or closes it", async () => {
+  fakeBackend({ staff: true });
+  const user = setup();
+  const dialog = await byDay(user);
+
+  const quiet = () =>
+    within(dialog.getByRole("list", { name: "Not opened yet, Wed Dec 16" })).getAllByRole(
+      "listitem",
+    ).length;
+  const newest = await dialog.findByRole("button", { name: /Wed Dec 16 8 shops/ });
+  expect(newest.getAttribute("aria-expanded")).toBe("true");
+  expect(quiet()).toBe(6);
+  await user.click(dialog.getByRole("button", { name: "Show 2 more" }));
+  expect(quiet()).toBe(8);
+
+  const older = dialog.getByRole("button", { name: /Mon Dec 14 1 shop$/ });
+  expect(older.getAttribute("aria-expanded")).toBe("false");
+  expect(dialog.queryByText("Copperline")).toBeNull();
+  await user.click(older);
+  const row = within(dialog.getByRole("list", { name: "Opened it, Mon Dec 14" }));
+  expect(row.getByText("2nd video")).toBeTruthy();
+  expect(row.getByText("typed by hand")).toBeTruthy();
+  expect(row.getByText("sent 3:48 PM · Instantly")).toBeTruthy();
+  expect(row.getByText(/not since this email/).textContent).toBe(
+    "In the app · stopped at Paid (not since this email)",
+  );
+  expect(row.getByRole("link", { name: "Watch link ↗" }).getAttribute("href")).toBe(
+    "https://app.example/watch/abc",
+  );
+
+  await user.click(newest);
+  await act(async () => vi.advanceTimersByTime(30_000));
+  expect(newest.getAttribute("aria-expanded")).toBe("false");
+});
+
+test("a shop opened from By day leads back to its day, also from its chat", async () => {
+  fakeBackend({ staff: true });
+  const user = setup();
+  const dialog = await byDay(user);
+  await user.click(await dialog.findByRole("button", { name: /Mon Dec 14/ }));
+  const everything = dialog.getByRole("button", { name: "Everything it did, Copperline" });
+  await user.click(everything);
+  const shop = within(await dialog.findByRole("region", { name: "Copperline" }));
+  await user.click(await shop.findByRole("button", { name: "Back to Mon Dec 14" }));
+  expect(dialog.queryByRole("region", { name: "Copperline" })).toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(everything));
+
+  await user.click(everything);
+  await user.click(await dialog.findByRole("link", { name: "Open the chat you made for it" }));
+  await user.click(await screen.findByRole("button", { name: "Back to Activity" }));
+  await screen.findByRole("button", { name: "Back to Mon Dec 14" });
+  expect(
+    screen.getByRole("button", { name: /Mon Dec 14 1 shop/ }).getAttribute("aria-expanded"),
+  ).toBe("true");
+});
+
+test("By day lists the videos no email was found for", async () => {
+  fakeBackend({ staff: true });
+  const user = setup();
+  const dialog = await byDay(user);
+  await user.click(await dialog.findByRole("button", { name: "Show them" }));
+  expect(dialog.getByRole("list", { name: "Videos with no email found" }).textContent).toBe(
+    "Birch & Bloom · link made Dec 13 · 2 videos · 1 opened",
+  );
 });

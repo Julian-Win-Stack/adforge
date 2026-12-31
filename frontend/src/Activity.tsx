@@ -3,6 +3,7 @@ import { ApiError } from "./api";
 import { activityLinks, type ActivityLinks } from "./activityApi";
 import { ACTIVITY_REFRESH_MS, When } from "./activityParts";
 import { CloseIcon } from "./icons";
+import { SentDaysTab } from "./SentDays";
 import { ShopChatsTab } from "./ShopChats";
 import { ShopsTab } from "./Shops";
 
@@ -14,6 +15,8 @@ export type ActivityLink = {
   tab?: Tab;
   /** The key of the open shop; without it, the shop the account is. */
   shop?: string | null;
+  /** The day the open shop was picked on, on By day: "2026-12-30". */
+  day?: string;
   /** The chat whose messages are open on Chats. */
   chat?: string;
 };
@@ -23,16 +26,17 @@ export function activityInPath(): ActivityLink | null {
   return found ? { person: found[1] ? Number(found[1]) : null } : null;
 }
 
-type Tab = "shops" | "chats" | "links";
+type Tab = "shops" | "days" | "chats" | "links";
 
 const TABS: [Tab, string][] = [
   ["shops", "Shops"],
+  ["days", "By day"],
   ["chats", "Chats"],
   ["links", "Sign-up links"],
 ];
 
 /** Staff only (spec #1766): every shop with what it did with the videos it was sent and in the
- * app, the chats of the shops, and the sign-up links. */
+ * app, the videos by the day they were sent, the chats of the shops, and the sign-up links. */
 export function ActivityDialog({
   start,
   onClose,
@@ -56,6 +60,15 @@ export function ActivityDialog({
     onClose();
     onOpenChat(sessionId, at);
   }
+
+  function toSend() {
+    onClose();
+    onToSend();
+  }
+
+  // Only the tab Activity opens on opens on a shop.
+  const startOf = (one: Tab): ActivityLink =>
+    (start.tab ?? "shops") === one ? start : { person: null };
 
   return (
     <div className="dialog-backdrop" onMouseDown={onClose}>
@@ -98,14 +111,9 @@ export function ActivityDialog({
           ))}
         </div>
         {tab === "shops" ? (
-          <ShopsTab
-            start={start}
-            onOpenChat={openChat}
-            onToSend={() => {
-              onClose();
-              onToSend();
-            }}
-          />
+          <ShopsTab start={startOf("shops")} onOpenChat={openChat} onToSend={toSend} />
+        ) : tab === "days" ? (
+          <SentDaysTab start={startOf("days")} onOpenChat={openChat} onToSend={toSend} />
         ) : tab === "chats" ? (
           <ShopChatsTab start={start} onOpenChat={openChat} />
         ) : (

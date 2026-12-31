@@ -211,6 +211,64 @@ export type ShopList = {
   not_confirmed: { email: string; at: string }[];
 };
 
+export type DayCount =
+  "sent" | "opened" | "watched" | "end" | "pressed_download" | "answered" | "started_after";
+
+/** Where a shop is in the app: `words`, then `bold`, then `after`. */
+export type AppLine = { words: string; bold: string; after: string };
+
+/** A shop on one day of By day, whose videos of that day nobody opened. Its sentences are the
+ * server's. */
+export type SentRow = {
+  key: string;
+  name: string;
+  /** Why this is a chat and not a shop. */
+  reason: string | null;
+  /** Which of the days it was sent videos on this is, from 1. */
+  nth: number;
+  typed_by_hand: boolean;
+  /** "3:48 PM · Gmail · mr.phyonyanwin". */
+  sent: string;
+  /** Null when it has no account; on an opened row there is always one. */
+  app: AppLine | null;
+};
+
+export type OpenedRow = SentRow & {
+  did: {
+    words: string;
+    furthest: number | null;
+    length: number | null;
+    warn: boolean;
+    more: string[];
+  };
+  first_open: { at: string; after: string; more: string[] };
+  app: AppLine;
+  /** The email thread's page. */
+  thread: string | null;
+  links: { name: string; page: string }[];
+};
+
+export type SentDay = {
+  /** "2026-12-30". */
+  day: string;
+  /** "Wed Dec 30". */
+  name: string;
+  counts: Record<DayCount, number>;
+  /** That opens were not recorded yet, or nothing. */
+  note: string;
+  opened: OpenedRow[];
+  not_opened: SentRow[];
+};
+
+/** Every day a video was sent, newest first, and the videos no email was found for. */
+export type SentDays = {
+  days: SentDay[];
+  no_email: {
+    videos: number;
+    shops: { name: string; made: string; videos: number; opened: number }[];
+  };
+};
+
 export type ChatOfShop = { id: string; name: string; hidden: boolean };
 
 /** One thing that happened on a shared link: "played to 0:22 of 0:22, to the end". */
@@ -445,6 +503,11 @@ export async function activityLinks(): Promise<ActivityLinks> {
 /** Every shop with how far it got, and how many got to each step. */
 export async function listShops(): Promise<ShopList> {
   return answer<ShopList>(await apiFetch("/api/activity/shops/"));
+}
+
+/** Every day videos were sent, with what each shop did with that day's. */
+export async function sentDays(): Promise<SentDays> {
+  return answer<SentDays>(await apiFetch("/api/activity/shops/days/"));
 }
 
 /** Everything about the shop with this key, or with this account ("account:12"). */

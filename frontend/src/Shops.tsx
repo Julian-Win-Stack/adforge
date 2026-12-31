@@ -3,9 +3,8 @@ import type { ActivityLink } from "./Activity";
 import { ApiError } from "./api";
 import { listShops, type ShopGroup, type ShopList, type ShopRow } from "./activityApi";
 import { ACTIVITY_REFRESH_MS, seenAgo, StepsTrack, When } from "./activityParts";
-import { PersonTimeline } from "./PersonTimeline";
+import { ListWithShop, useOpenShop } from "./OpenShop";
 import { ReplyPile } from "./ReplyPile";
-import { ShopPanel } from "./ShopPanel";
 import { OpenThread } from "./ShopThread";
 import { WatchBar } from "./WatchBar";
 
@@ -46,13 +45,7 @@ export function ShopsTab({
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<ShopGroup | null>(null);
   const [search, setSearch] = useState("");
-  const [picked, setPicked] = useState<string | null>(
-    start.shop ?? (start.person === null ? null : `account:${start.person}`),
-  );
-  // The account whose timeline stands in the shop's place, and the moment it opens on.
-  const [timeline, setTimeline] = useState<{ account: number; at?: string } | null>(
-    start.person === null ? null : { account: start.person },
-  );
+  const open = useOpenShop(start);
   // Counts up to ask again at once, as after a reply was moved to another pile.
   const [asked, setAsked] = useState(0);
 
@@ -76,11 +69,9 @@ export function ShopsTab({
     };
   }, [asked]);
 
-  const isPicked = (row: ShopRow) => row.key === picked || `account:${row.account}` === picked;
-  const openChat = (sessionId: string) =>
-    onOpenChat(sessionId, { person: timeline?.account ?? null, tab: "shops", shop: picked });
+  const isPicked = (row: ShopRow) =>
+    row.key === open.picked || `account:${row.account}` === open.picked;
   const askAgain = () => setAsked((times) => times + 1);
-  const pickedName = list?.shops.find(isPicked)?.name ?? "the shop";
 
   return (
     <>
@@ -89,66 +80,44 @@ export function ShopsTab({
           {error}
         </p>
       )}
-      <div
-        className="activity-body"
-        data-picked={picked !== null || undefined}
-        data-timeline={timeline !== null || undefined}
+      <ListWithShop
+        open={open}
+        name={list?.shops.find(isPicked)?.name ?? "the shop"}
+        back="Back to shops"
+        at={{ tab: "shops" }}
+        onBack={() => open.pick(null)}
+        onOpenChat={onOpenChat}
+        onToSend={onToSend}
+        onChanged={askAgain}
       >
-        <div className="activity-people">
-          {list === null ? (
-            !error && (
-              <p className="invite-dialog-text" role="status">
-                Getting the shops...
-              </p>
-            )
-          ) : (
-            <>
-              <Numbers counts={list.counts} filter={filter} onFilter={setFilter} />
-              <Finder
-                counts={list.counts}
-                filter={filter}
-                onFilter={setFilter}
-                search={search}
-                onSearch={setSearch}
-              />
-              <Rows
-                shops={list.shops}
-                filter={filter}
-                search={search}
-                isPicked={isPicked}
-                onPick={(key) => {
-                  setPicked(key);
-                  setTimeline(null);
-                }}
-                onMoved={askAgain}
-              />
-              <UnderTheList list={list} />
-            </>
-          )}
-        </div>
-        {timeline !== null ? (
-          <PersonTimeline
-            key={timeline.account}
-            id={timeline.account}
-            at={timeline.at}
-            back={`Back to ${pickedName}`}
-            onBack={() => setTimeline(null)}
-            onOpenChat={openChat}
-          />
-        ) : (
-          picked !== null && (
-            <ShopPanel
-              key={picked}
-              shopKey={picked}
-              onBack={() => setPicked(null)}
-              onOpenChat={openChat}
-              onOpenTimeline={(account, at) => setTimeline({ account, at })}
-              onToSend={onToSend}
-              onChanged={askAgain}
-            />
+        {list === null ? (
+          !error && (
+            <p className="invite-dialog-text" role="status">
+              Getting the shops...
+            </p>
           )
+        ) : (
+          <>
+            <Numbers counts={list.counts} filter={filter} onFilter={setFilter} />
+            <Finder
+              counts={list.counts}
+              filter={filter}
+              onFilter={setFilter}
+              search={search}
+              onSearch={setSearch}
+            />
+            <Rows
+              shops={list.shops}
+              filter={filter}
+              search={search}
+              isPicked={isPicked}
+              onPick={open.pick}
+              onMoved={askAgain}
+            />
+            <UnderTheList list={list} />
+          </>
         )}
-      </div>
+      </ListWithShop>
     </>
   );
 }

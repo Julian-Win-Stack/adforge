@@ -33,6 +33,7 @@ import { WatchBar } from "./WatchBar";
  * person who opened each, its chats, its emails, its steps in the app, and what can't be told. */
 export function ShopPanel({
   shopKey,
+  back,
   onBack,
   onOpenChat,
   onOpenTimeline,
@@ -40,6 +41,8 @@ export function ShopPanel({
   onChanged,
 }: {
   shopKey: string;
+  /** What the way back says: "Back to shops". */
+  back: string;
   onBack: () => void;
   onOpenChat: (sessionId: string) => void;
   /** Shows all an account did in the app, in this panel's place, at the moment `at`. */
@@ -88,7 +91,7 @@ export function ShopPanel({
   return (
     <section className="activity-timeline" aria-label={found?.name ?? "This shop"}>
       <button type="button" className="text-button activity-back tap-area" onClick={onBack}>
-        Back to shops
+        {back}
       </button>
       {error && (
         <p role="alert" className="activity-error">
