@@ -19,6 +19,7 @@ import { OfferPage } from "./OfferPage";
 import { PeopleDialog } from "./People";
 import { ActivityDialog, activityInPath, type ActivityLink } from "./Activity";
 import { NARROW, TIGHT, useScreenIs } from "./screenRoom";
+import { RemoveMyCardWindow } from "./RemoveMyCard";
 import { SessionList } from "./SessionList";
 import { sessionTitle, sessionTitleParts } from "./sessionTitle";
 import { linksToShop } from "./shopPage";
@@ -447,6 +448,7 @@ function Workspace({
   // While the account may not download (spec #2083): what a press on Download does instead.
   const openDownloadOffer = useCallback(() => setSeeingPricing("download"), []);
   const downloadLock = limit?.download_open === false ? openDownloadOffer : null;
+  const [removingCard, setRemovingCard] = useState(false);
   const [settingPassword, setSettingPassword] = useState(false);
   const setPassword = account.set_password ? () => setSettingPassword(true) : undefined;
   // Signing in again as the same person keeps this app, so their count is read again.
@@ -814,6 +816,15 @@ function Workspace({
           seenAs={seeingPricing}
         />
       )}
+      {removingCard && (
+        <RemoveMyCardWindow
+          onRemoved={(left) => {
+            setRemovingCard(false);
+            setLimit(left);
+          }}
+          onClose={() => setRemovingCard(false)}
+        />
+      )}
       {settingPassword && (
         <SetPasswordDialog
           account={account}
@@ -824,6 +835,9 @@ function Workspace({
       <SessionList
         account={account}
         onSetPassword={setPassword}
+        onRemoveCard={
+          limit?.month?.kind === "free_until_launch" ? () => setRemovingCard(true) : undefined
+        }
         onSignOut={onSignOut}
         onInvite={account.is_staff ? () => setInviting(true) : undefined}
         onPeople={account.is_staff ? () => setSeeingPeople(true) : undefined}

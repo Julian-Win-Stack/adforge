@@ -1062,12 +1062,13 @@ def _saved_lines(user: User, person: Person, chats: dict[uuid.UUID, Session]) ->
                 )
             )
         if card.removed_at:
+            by_shop = card.removed_by_id == user.pk
             lines.append(
                 Line(
                     card.removed_at,
                     "card_removed",
-                    "staff",
-                    "Staff removed the card",
+                    "owner" if by_shop else "staff",
+                    "Removed its card" if by_shop else "Staff removed the card",
                     None,
                     paid_in,
                 )

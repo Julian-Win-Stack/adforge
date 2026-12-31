@@ -31,12 +31,11 @@ pytestmark = [pytest.mark.usefixtures("three_free_ads"), pytest.mark.django_db(t
 
 LINES = [
     "First 20 shops:",
-    "Unlimited free video ads now | Free until the day we launch, in a few weeks.",
-    "$20 once. No renewal. | We charge your card $20 once, on the day we launch, for one month of"
-    " unlimited videos. You pay again only if you buy another month in the app.",
-    "Fixes to your ads are free | You can fix the ads you created as many times as you want.",
-    "Money back for 14 days | We email you on the day we launch and charge your card. Not"
-    " happy? Email us within 14 days and you get your $20 back.",
+    "Download this ad and make unlimited ads from today",
+    "Nothing is charged for at least 14 days | I email you before any charge.",
+    "$20 once for one month of unlimited videos. No renewal. | Is $20 a problem? Email"
+    " hello@adforge.media for a discount.",
+    "Money back for 14 days",
 ]
 CARD_OFFER = {
     "kind": "card",
@@ -48,9 +47,8 @@ CARD_OFFER = {
     "lines": LINES,
     "note": "",
     "button": "Add your card",
-    "button_note": "$0 today. $20 once on launch day. No renewal.",
-    "small_print": "Your card is charged $20 once, on the day AdForge launches, and never again"
-    " unless you buy another month. By adding your card you agree to the {terms}.",
+    "button_note": "Changed your mind? Press Remove my card in the app and you are never charged.",
+    "small_print": "Your card is kept by Stripe. I never see the number.",
     "terms_url": "/terms",
 }
 MONTH = timedelta(days=30)
@@ -662,6 +660,49 @@ def test_remove_card_ends_the_month_frees_the_spot_and_detaches_it_at_stripe(
     limit = _limit(api, chat)
     assert limit["month"] is None
     assert limit["offer"] == CARD_OFFER
+
+
+@pytest.mark.usefixtures("offer_on")
+@pytest.mark.parametrize("stripe_down", [False, True])
+def test_a_shop_removes_its_own_card_and_staff_are_mailed(
+    stripe: FakeStripe, staff: User, stripe_down: bool
+) -> None:
+    owner = _shop(1)
+    card = _card_on_file(owner)
+    stripe.remove_fails = stripe_down
+    api = signed_in_client(owner)
+
+    answer = api.post("/api/auth/card/remove/")
+
+    limit = answer.json()["ad_limit"]
+    assert (limit["month"], limit["download_open"], limit["offer"]["kind"]) == (None, False, "card")
+    assert stripe.removed == ([] if stripe_down else [card.payment_method_id])
+    [told] = mail.outbox
+    assert told.to == [staff.email]
+    assert told.subject == "shop1@shop.test removed its card"
+    assert ("Stripe's dashboard" in told.body) is stripe_down
+    # Pressed again in another tab: it is off, and nobody is mailed twice.
+    assert api.post("/api/auth/card/remove/").status_code == 200
+    assert len(mail.outbox) == 1
+
+
+@pytest.mark.usefixtures("offer_on")
+def test_a_shop_cant_remove_a_charged_card_or_one_waiting_for_its_email(
+    stripe: FakeStripe, staff: User
+) -> None:
+    paid, other = _shop(1), _shop(2)
+    _card_on_file(paid, paid_at=timezone.now(), payment_id="pi_1")
+    waiting = _card_on_file(other)
+    Card.objects.filter(pk=waiting.pk).update(user=None, email=other.email)
+
+    refused = signed_in_client(paid).post("/api/auth/card/remove/")
+    signed_in_client(other).post("/api/auth/card/remove/")
+
+    assert refused.status_code == 409
+    assert "already charged" in refused.json()["detail"]
+    waiting.refresh_from_db()
+    assert waiting.removed_at is None
+    assert stripe.removed == []
 
 
 @pytest.mark.usefixtures("offer_on")

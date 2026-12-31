@@ -158,6 +158,7 @@ test("People copies each pay link and lists cards waiting for an account", async
     Response.json([
       {
         email: "new@shop.test",
+        price: 20,
         card: {
           state: "on_file",
           brand: "visa",
@@ -185,6 +186,30 @@ test("People copies each pay link and lists cards waiting for an account", async
   await userEvent.click(within(waiting).getByRole("button", { name: "Remove card" }));
   await userEvent.click(within(waiting).getByRole("button", { name: "Remove" }));
   await waitFor(() => expect(screen.queryByRole("listitem", { name: "new@shop.test" })).toBeNull());
+});
+
+test("staff charge a card that waits for its account", async () => {
+  openAt("/people");
+  const card = { brand: "visa", last4: "4242", at: "2026-12-21T00:00:00Z", reason: "" };
+  const row = { email: "new@shop.test", price: 15 };
+  let state = "on_file";
+  answers["GET /api/auth/people/"] = () => Response.json([]);
+  answers["GET /api/auth/people/waiting/"] = () =>
+    Response.json([{ ...row, card: { ...card, state } }]);
+  answers["GET /api/auth/people/charge/"] = () =>
+    Response.json({ cards: 1, total_usd: 15, running: false, launched_at: null });
+  answers["POST /api/auth/people/waiting/charge/"] = () => {
+    state = "paid";
+    return Response.json({ waiting: [{ ...row, card: { ...card, state } }] });
+  };
+  render(<PeopleDialog onClose={() => {}} onActivity={() => {}} />);
+  const waiting = within(await screen.findByRole("listitem", { name: "new@shop.test" }));
+
+  await userEvent.click(await waiting.findByRole("button", { name: "Charge $15" }));
+  expect(await waiting.findByText("Charge new@shop.test $15 now?")).toBeTruthy();
+  await userEvent.click(waiting.getByRole("button", { name: "Charge" }));
+
+  expect(await waiting.findByText("Paid $15 · Visa 4242 · Dec 21")).toBeTruthy();
 });
 
 test("a typed email with another price shows its own box before Stripe opens", async () => {

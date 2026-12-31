@@ -250,6 +250,69 @@ def test_the_first_press_records_launch_and_later_presses_keep_it(
     assert api.get(CHARGE).json()["launched_at"] is not None
 
 
+# One shop's Charge button (ADR 0073).
+
+
+def _charge_card(staff: User, user: User) -> Any:
+    return signed_in_client(staff).post(f"/api/auth/people/{user.pk}/charge-card/")
+
+
+@pytest.mark.usefixtures("offer_on")
+def test_one_shop_is_charged_its_price_before_launch_and_nobody_else(
+    stripe: ChargingStripe, staff: User
+) -> None:
+    user = _shop(1)
+    _card_on_file(user, price=12)
+    _card_on_file(_shop(2))
+    assert _charge_card(user, user).status_code == 403
+
+    row = _charge_card(staff, user).json()
+
+    assert (row["card"]["state"], row["price"]) == ("paid", 12)
+    assert "detail" not in row
+    assert [charge["dollars"] for charge in stripe.charges] == [12]
+    month = founding_offer.month(user)
+    assert month is not None and month.kind == "paid"
+    assert [sent.subject for sent in mail.outbox if sent.to == ["shop1@shop.test"]] == [
+        "Your AdForge receipt"
+    ]
+    # Everyone else is still offered to add a card for later, not to pay today.
+    assert _launched_at() is None
+
+    assert _charge_card(staff, user).json()["card"]["state"] == "paid"
+    assert len(stripe.charges) == 1
+
+
+@pytest.mark.usefixtures("offer_on")
+def test_one_shops_failed_charge_ends_as_a_launch_day_one_does(
+    stripe: ChargingStripe, staff: User
+) -> None:
+    user = _shop(1)
+    stripe.declines[_card_on_file(user).payment_method_id] = "Your card was declined."
+
+    row = _charge_card(staff, user).json()
+
+    assert (row["card"]["state"], row["card"]["reason"]) == ("failed", "Your card was declined.")
+    offer = founding_offer.offer_for(user)
+    assert offer is not None and offer["kind"] == "retry"
+    assert [sent.subject for sent in mail.outbox if sent.to == ["shop1@shop.test"]] == [
+        "We couldn't charge your card"
+    ]
+
+
+@pytest.mark.usefixtures("offer_on")
+def test_one_shops_charge_stripe_never_got_leaves_the_card_on_file_and_says_so(
+    stripe: ChargingStripe, staff: User
+) -> None:
+    user = _shop(1)
+    stripe.unreachable.add(_card_on_file(user).payment_method_id)
+
+    row = _charge_card(staff, user).json()
+
+    assert row["card"]["state"] == "on_file"
+    assert "Press Charge again" in row["detail"]
+
+
 # Never twice.
 
 

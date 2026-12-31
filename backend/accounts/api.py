@@ -795,6 +795,23 @@ class CardCheck(APIView):
         )
 
 
+class RemoveMyCard(APIView):
+    """A shop removes its own card, from its account menu: it is never charged. Answers the
+    account's limit, or 409 when the card was already charged."""
+
+    def post(self, request: Request) -> Response:
+        _offer_is_on()
+        user = signed_in(request)
+        if not founding_offer.remove_my_card(user):
+            detail = (
+                "Your card was already charged, so there is nothing to remove. Questions? Email"
+                " hello@adforge.media."
+            )
+            return Response({"detail": detail}, status=status.HTTP_409_CONFLICT)
+        limit = ad_limit.for_account(user)
+        return Response({"ad_limit": None if limit is None else limit.as_json()})
+
+
 class StripeWebhook(APIView):
     """Stripe tells the app a card or pay page finished. Open to anyone, with no sign-in and no
     CSRF: Stripe's signature, checked with STRIPE_WEBHOOK_SECRET, is what lets it in."""
@@ -834,6 +851,50 @@ class RemoveCard(APIView):
                 "card in Stripe's dashboard too."
             )
         return Response(row)
+
+
+def _charge_note(charged: founding_offer.Charged | None, state: object) -> dict[str, object]:
+    """What staff are told when a pressed charge left the card on file."""
+    if charged is not None and charged.outcome == "unreachable":
+        return {
+            "detail": "The charge didn't go through to Stripe. Press Charge again: the card is"
+            " never charged twice."
+        }
+    if charged is None and state == "on_file":
+        return {"detail": "This card is being charged already. Open this page again in a minute."}
+    return {}
+
+
+class ChargeCard(APIView):
+    """Staff charge one account's card now, whatever the day (ADR 0073). Answers its row: paid,
+    failed, or still on file with a note."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def post(self, request: Request, pk: int) -> Response:
+        _offer_is_on()
+        user = get_object_or_404(User, pk=pk, is_staff=False)
+        charged = founding_offer.charge_shop(user)
+        row = _person_row(ad_limit.person(user))
+        card = row.get("card")
+        state = card["state"] if isinstance(card, dict) else None
+        return Response(row | _charge_note(charged, state))
+
+
+class ChargeWaitingCard(APIView):
+    """ChargeCard, for a card waiting for an account. Answers the rows."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def post(self, request: Request) -> Response:
+        _offer_is_on()
+        given = EmailSerializer(data=request.data)
+        given.is_valid(raise_exception=True)
+        email = given.validated_data["email"].lower()
+        charged = founding_offer.charge_waiting_card(email)
+        rows = founding_offer.waiting_cards()
+        state = next((row["card"]["state"] for row in rows if row["email"] == email), None)
+        return Response({"waiting": rows} | _charge_note(charged, state))
 
 
 class WaitingCards(APIView):

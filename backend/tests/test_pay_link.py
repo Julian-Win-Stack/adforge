@@ -475,6 +475,21 @@ def test_charge_the_cards_charges_a_waiting_card_and_a_failed_one_pays_on_the_pa
 
 
 @pytest.mark.usefixtures("offer_on")
+def test_staff_charge_one_waiting_card(stripe: FakeStripeWithPay, staff: User) -> None:
+    _add_card_for(stripe, NEW)
+    _add_card_for(stripe, "later@shop.test")
+
+    answer = signed_in_client(staff).post(
+        "/api/auth/people/waiting/charge/", {"email": NEW}, format="json"
+    )
+
+    states = {
+        row["email"]: (row["card"]["state"], row["price"]) for row in answer.json()["waiting"]
+    }
+    assert states == {NEW: ("paid", 20), "later@shop.test": ("on_file", 20)}
+
+
+@pytest.mark.usefixtures("offer_on")
 def test_people_shows_waiting_cards_counts_them_and_removes_one(
     stripe: FakeStripeWithPay, staff: User
 ) -> None:

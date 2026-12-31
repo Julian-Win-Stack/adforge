@@ -24,6 +24,16 @@ def mail_card_added(card_id: int) -> None:
 
 
 @shared_task
+def mail_card_removed(user_id: int, stripe_took_it_off: bool) -> None:
+    """Tells staff a shop removed its own card (accounts/founding_offer.py)."""
+    from . import founding_offer
+
+    user = User.objects.filter(pk=user_id).first()
+    if user is not None:
+        founding_offer.mail_staff_card_removed(user, stripe_took_it_off)
+
+
+@shared_task
 def mail_receipt(card_id: int) -> None:
     """Sends the shop its receipt for a charge (accounts/founding_offer.py)."""
     from . import founding_offer

@@ -58,7 +58,7 @@ function fakeServer({
   ownerEmail = null as string | null,
   afterCheck = SAVED,
 } = {}) {
-  const server = { account, chat, seen: [] as Seen[], polls: 0 };
+  const server = { account, chat, seen: [] as Seen[], polls: 0, charged: false };
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     if (method === "POST") {
@@ -79,6 +79,13 @@ function fakeServer({
     }
     if (url === "/api/auth/pay/") {
       return Response.json({ url: "https://checkout.stripe.test/c/pay/cs_pay_1" }, { status: 201 });
+    }
+    if (url === "/api/auth/card/remove/") {
+      if (server.charged) {
+        return Response.json({ detail: "Your card was already charged." }, { status: 409 });
+      }
+      server.account = free(2);
+      return Response.json({ ad_limit: server.account });
     }
     if (url === "/api/auth/card/") {
       return Response.json({ url: "https://checkout.stripe.test/c/pay/cs_1" }, { status: 201 });
@@ -206,4 +213,52 @@ test("after launch, the Pricing window's Pay button opens Stripe's pay page", as
 
   expect(server.seen).toContainEqual({ url: "/api/auth/pay/", body: {} });
   expect(goTo).toHaveBeenCalledWith("https://checkout.stripe.test/c/pay/cs_pay_1");
+});
+
+async function openAccountMenu() {
+  await userEvent.click(await screen.findByRole("button", { name: "Account options" }));
+}
+
+test("a shop with a card on file removes it from its account menu, after one ask", async () => {
+  const server = fakeServer({ account: SAVED });
+  render(<App />);
+  await screen.findByText("Card saved. Free until launch day.");
+  await openAccountMenu();
+  await userEvent.click(screen.getByRole("menuitem", { name: "Remove my card" }));
+  const asks = within(screen.getByRole("dialog", { name: "Remove your card?" }));
+  expect(
+    asks.getByText("You are not charged. Downloading locks again until you add a card."),
+  ).toBeTruthy();
+  await userEvent.click(asks.getByRole("button", { name: "Keep it" }));
+  expect(server.seen).toEqual([]);
+
+  await openAccountMenu();
+  await userEvent.click(screen.getByRole("menuitem", { name: "Remove my card" }));
+  await userEvent.click(screen.getByRole("button", { name: "Remove my card" }));
+
+  expect(await screen.findByText("2 of 3 free ads left")).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(server.seen).toEqual([{ url: "/api/auth/card/remove/", body: {} }]);
+  await openAccountMenu();
+  expect(screen.queryByRole("menuitem", { name: "Remove my card" })).toBeNull();
+});
+
+test("a card charged while its window was open says so and stays", async () => {
+  const server = fakeServer({ account: SAVED });
+  server.charged = true;
+  render(<App />);
+  await openAccountMenu();
+  await userEvent.click(screen.getByRole("menuitem", { name: "Remove my card" }));
+  await userEvent.click(screen.getByRole("button", { name: "Remove my card" }));
+
+  expect(await screen.findByText("Your card was already charged.")).toBeTruthy();
+});
+
+test("a shop whose month is paid has no card to remove", async () => {
+  fakeServer({ account: { ...SAVED, month: { ...SAVED.month!, kind: "paid" } } });
+  render(<App />);
+  await openAccountMenu();
+
+  expect(screen.getByRole("menuitem", { name: "Sign out" })).toBeTruthy();
+  expect(screen.queryByRole("menuitem", { name: "Remove my card" })).toBeNull();
 });

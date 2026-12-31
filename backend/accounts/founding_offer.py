@@ -900,6 +900,22 @@ def mail_staff_card_added(card: Card) -> None:
     )
 
 
+def mail_staff_card_removed(user: User, stripe_took_it_off: bool) -> None:
+    """Tells staff a shop removed its own card."""
+    from .emails import send_to_staff
+
+    email = user.email or user.username
+    lines = [
+        f"{email} removed its card in the app. It is never charged, and downloading is locked"
+        " again until it adds one.",
+        f"Cards on file: {spots_taken()} of {current().spots} spots.",
+        f"See them on Free ads and cards: {settings.PUBLIC_APP_URL.rstrip('/')}/people",
+    ]
+    if not stripe_took_it_off:
+        lines.insert(1, "Stripe didn't answer: remove the card in Stripe's dashboard too.")
+    send_to_staff(subject=f"{email} removed its card", lines=lines)
+
+
 def has_paid(card: Card, *, payment_id: str) -> None:
     """The account paid with this card: its paid month starts now, with the ads a month it
     agreed to, and the shop gets its receipt. Calling it again for the same payment does
@@ -960,17 +976,32 @@ def remove_card(user: User, by: User) -> bool | None:
     card is taken off Stripe after it is removed here, so Stripe can never hold the removal
     up. Answers None when it has no card on file (or it was already charged), else whether
     Stripe took it off too."""
-    return _remove(Payer.of(user), by)
+    return _remove(Payer.of(user).cards(), by)
 
 
 def remove_waiting_card(email: str, by: User) -> bool | None:
     """remove_card, for a card waiting for an account made with `email` (ticket #1989)."""
-    return _remove(Payer(None, email.strip().lower()), by)
+    return _remove(Payer(None, email.strip().lower()).cards(), by)
 
 
-def _remove(payer: Payer, by: User) -> bool | None:
+def remove_my_card(user: User) -> bool:
+    """The shop removes its own card, as remove_card does, and staff are emailed. Only a card of
+    this account: one waiting for its email may be somebody else's (ADR 0055). Answers whether
+    the card is off: False only when it was already charged."""
+    mine = Card.objects.filter(user=user)
+    stripe_took_it_off = _remove(mine, user)
+    if stripe_took_it_off is None:
+        # Removed before, in another tab, is what the shop wants too.
+        return not mine.filter(removed_at=None).exists()
+    from . import tasks
+
+    tasks.mail_card_removed.delay(user.pk, stripe_took_it_off)
+    return True
+
+
+def _remove(cards: models.QuerySet[Card], by: User) -> bool | None:
     with transaction.atomic():
-        card = payer.cards().select_for_update(of=("self",)).filter(removed_at=None).first()
+        card = cards.select_for_update(of=("self",)).filter(removed_at=None).first()
         if card is None or card.paid_at is not None:
             # A charged card stays as it is, also one charged while this waited on its lock.
             return None
@@ -982,7 +1013,7 @@ def _remove(payer: Payer, by: User) -> bool | None:
     try:
         payments.remove_card(card.payment_method_id)
     except payments.StripeFailed:
-        logger.exception("Removed %s's card here, but Stripe didn't take it off", payer.email)
+        logger.exception("Removed %s's card here, but Stripe didn't take it off", email_of(card))
         return False
     return True
 
@@ -1174,6 +1205,23 @@ def _charge_one(card_id: int) -> Charged | None:
         return Charged(email_of(card), "unreachable", card.price, str(failed))
 
 
+def charge_shop(user: User) -> Charged | None:
+    """Staff charge this account's card now, on any day and whether or not AdForge has launched,
+    which it doesn't change (ADR 0073). None when it has no card to charge, or another press is
+    charging it."""
+    return _charge_first(Card.objects.filter(user=user))
+
+
+def charge_waiting_card(email: str) -> Charged | None:
+    """charge_shop, for a card waiting for an account made with `email`."""
+    return _charge_first(Card.objects.filter(user=None, email=email.strip().lower()))
+
+
+def _charge_first(cards: models.QuerySet[Card]) -> Charged | None:
+    card = (cards & _to_charge()).order_by("-saved_at", "-pk").first()
+    return None if card is None else _charge_one(card.pk)
+
+
 def charge_the_cards(run: str | None = None, card_ids: list[int] | None = None) -> list[Charged]:
     """Charges every card on file once, one account at a time, then emails staff what came
     of it. `run` is the run a press started; without one this starts its own, and does
@@ -1320,5 +1368,9 @@ def waiting_cards() -> list[dict[str, Any]]:
     rows: dict[str, dict[str, Any]] = {}
     for card in Card.objects.filter(user=None, removed_at=None).order_by("-saved_at", "-pk"):
         if card.email not in rows:
-            rows[card.email] = {"email": card.email, "card": _state_of(card)}
+            rows[card.email] = {
+                "email": card.email,
+                "price": card.price,
+                "card": _state_of(card),
+            }
     return list(rows.values())

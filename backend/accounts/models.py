@@ -207,19 +207,19 @@ class MoreAdsAsk(models.Model):
 # these are only what a fresh box starts with. Placeholders are filled by
 # accounts.founding_offer.fill.
 # The box Julian approved on Dec 13 2026 (#1544 shape: headline, then rows). Each row after
-# the headline is a bold lead and a quieter detail, split by "|".
+# the headline is a bold lead and a quieter detail, split by "|". The rows before launch are the
+# ones he approved on Dec 31 2026: the 14 days are his promise, kept by hand (ADR 0073).
 _FIXES_ROW = (
     "Fixes to your ads are free | You can fix the ads you created as many times as you want."
 )
 BEFORE_LINES = "\n".join(
     [
         "First {spots} shops:",
-        "Unlimited free video ads now | Free until the day we launch, in a few weeks.",
-        "{price} once. No renewal. | We charge your card {price} once, on the day we launch, for"
-        " one month of unlimited videos. You pay again only if you buy another month in the app.",
-        _FIXES_ROW,
-        "Money back for 14 days | We email you on the day we launch and charge your card. Not"
-        " happy? Email us within 14 days and you get your {price} back.",
+        "Download this ad and make unlimited ads from today",
+        "Nothing is charged for at least 14 days | I email you before any charge.",
+        "{price} once for one month of unlimited videos. No renewal. | Is {price} a problem? Email"
+        " hello@adforge.media for a discount.",
+        "Money back for 14 days",
     ]
 )
 AFTER_LINES = "\n".join(
@@ -232,10 +232,7 @@ AFTER_LINES = "\n".join(
         " back.",
     ]
 )
-BEFORE_SMALL_PRINT = (
-    "Your card is charged {price} once, on the day AdForge launches, and never again unless"
-    " you buy another month. By adding your card you agree to the {terms}."
-)
+BEFORE_SMALL_PRINT = "Your card is kept by Stripe. I never see the number."
 AFTER_SMALL_PRINT = (
     "This is one payment of {price}. It does not renew. By paying you agree to the {terms}."
 )
@@ -283,7 +280,7 @@ class OfferSettings(models.Model):
     before_button_note = models.CharField(
         max_length=200,
         blank=True,
-        default="$0 today. {price} once on launch day. No renewal.",
+        default="Changed your mind? Press Remove my card in the app and you are never charged.",
     )
     before_small_print = models.CharField(max_length=500, default=BEFORE_SMALL_PRINT)
     after_founder_note = models.TextField(

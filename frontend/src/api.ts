@@ -895,6 +895,12 @@ export async function checkCard(
   };
 }
 
+/** The shop removes its own card; it is never charged. Answers the account's limit. */
+export async function removeMyCard(): Promise<FreeAdsLimit | null> {
+  const response = await apiFetch("/api/auth/card/remove/", jsonRequest("POST", {}));
+  return freeAdsLimitOf((await readJson<{ ad_limit: unknown }>(response)).ad_limit);
+}
+
 /** What the public pay link, `/pay`, shows (ticket #1989): whether paying is open, the
  * account it is for (a limited account signed in, with no email in the link), the box, and
  * a sentence when the account is offered nothing. */
@@ -947,7 +953,12 @@ export async function makePaidAccount(token: string, password: string): Promise<
 }
 
 /** A card kept from the pay link for an email with no account yet, as People shows it. */
-export type WaitingCard = { email: string; card: PaymentCard };
+export type WaitingCard = {
+  email: string;
+  /** Dollars its card is charged. */
+  price: number;
+  card: PaymentCard;
+};
 
 /** Staff only: cards waiting for an account, one per email. */
 export async function listWaitingCards(): Promise<WaitingCard[]> {
@@ -960,6 +971,17 @@ export async function removeWaitingCard(
 ): Promise<{ waiting: WaitingCard[]; detail?: string }> {
   const response = await apiFetch(
     "/api/auth/people/waiting/remove/",
+    jsonRequest("POST", { email }),
+  );
+  return readJson(response);
+}
+
+/** Staff only: charges the card waiting for `email`, now. */
+export async function chargeWaitingCard(
+  email: string,
+): Promise<{ waiting: WaitingCard[]; detail?: string }> {
+  const response = await apiFetch(
+    "/api/auth/people/waiting/charge/",
     jsonRequest("POST", { email }),
   );
   return readJson(response);
@@ -1054,6 +1076,12 @@ export async function chargePreview(): Promise<ChargePreview | null> {
 export async function chargeTheCards(): Promise<ChargePreview> {
   const response = await apiFetch("/api/auth/people/charge/", jsonRequest("POST", {}));
   return readJson<ChargePreview>(response);
+}
+
+/** Staff only: charges one account's card its price, now. Answers its new row. */
+export async function chargeCard(id: number): Promise<Person> {
+  const response = await apiFetch(`/api/auth/people/${id}/charge-card/`, jsonRequest("POST", {}));
+  return readJson<Person>(response);
 }
 
 /** Staff only: removes an account's card; it is never charged. Answers its new row. */
