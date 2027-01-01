@@ -756,11 +756,15 @@ replan changes the answer after the picture is made, that tool's answer says wha
 When the clip check fails a clothes ad's close or detail shot for the product, the note after that
 take gives the **fix steps** in order in place of the usual "try next" advice: first a right
 starting picture, then 1, the product does not move; 2, an end picture; 3, zoom in
-(`agents/fix_steps.py`). `film` has an optional box, `fix_step`, for which step a take is. Ticking
+(`agents/fix_steps.py`). Each step says what it needs of the starting picture: 1 keeps it when the
+person is at rest and draws them at rest when it shows a movement under way; 2 draws it again when
+the new action starts from a different pose, and otherwise makes only the end picture; 3 always
+needs a new, closer one. `film` has an optional box, `fix_step`, for which step a take is. Ticking
 2 makes the shot end on an end picture, and ticking 3 makes a wide shot close, unless its picture
 was drawn from that distance: then the Producer is told to change it with a closer picture.
 Ticking 1 or 2 on a person's shot planned without an end picture also tells the Producer to draw
-the picture again with the person at rest; the take still runs. Once a step is ticked, the note
+the picture again with the person at rest, and ticking 3 on a picture that was not drawn for a
+close shot tells it to draw a closer one; the take still runs. Once a step is ticked, the note
 after every take of that shot lists each step and how it went, read from the saved takes. The steps
 and the list also end `check_product_look`'s answer when the shop owner said the product looks wrong
 in a clothes ad's shot and the look line is right, with the next step after those already taken, or

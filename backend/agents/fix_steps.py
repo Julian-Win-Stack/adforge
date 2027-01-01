@@ -23,6 +23,21 @@ STEP_WORDS = {
     END_PICTURE: "an end picture, with the action changed to fit it",
     ZOOM_IN: "zoom in, so the product appears bigger",
 }
+# What each step needs of the starting picture, read before its take is filmed.
+PICTURE_FOR_STEP = {
+    STILL: (
+        "Keep the starting picture when the person in it is already at rest. When it shows a "
+        "movement under way, draw it again with them at rest first."
+    ),
+    END_PICTURE: (
+        "Draw the starting picture again first when the new action starts from a different pose. "
+        "Otherwise keep it and make only the end picture."
+    ),
+    ZOOM_IN: (
+        "This always needs a new, closer starting picture first. When the plan still says the shot "
+        "is wide, change its distance there before drawing it."
+    ),
+}
 type FixStep = Annotated[Literal[1, 2, 3] | None, BeforeValidator(read_fix_step)]
 FIX_STEP_BOX = (
     "Only in a clothes ad, on a take that fixes a product that came out wrong in this shot: which "
@@ -36,7 +51,10 @@ FIX_STEPS = "\n".join(
         "To fix a product that comes out wrong in this shot, go in this order, before trying a "
         "different scene. Say in fix_step which step each take is.",
         "First: is the starting picture right? If not, fix the picture.",
-        *(f"{number}. {words[0].upper()}{words[1:]}." for number, words in STEP_WORDS.items()),
+        *(
+            f"{number}. {words[0].upper()}{words[1:]}. {PICTURE_FOR_STEP[number]}"
+            for number, words in STEP_WORDS.items()
+        ),
     )
 )
 DRAW_AT_REST = (
@@ -44,6 +62,11 @@ DRAW_AT_REST = (
     "Before the person is filmed staying still, the picture is drawn again with them at rest: a "
     "person held in the middle of a movement looks like a paused video. A picture that already "
     "shows them at rest stays."
+)
+DRAW_CLOSER = (
+    "Scene {scene}'s starting picture was not drawn for a close shot. Before the shot is zoomed "
+    "in, a closer picture is drawn: the video model can only guess the details a picture from "
+    "further away does not show. A picture that already shows the product that close stays."
 )
 DISTANCE_KEPT = (
     "Scene {scene}'s distance in the plan is still wide, because its picture was drawn from that. "
@@ -81,6 +104,8 @@ def tick(scene: Scene, step: int, *, picture: ProducedItem | None = None) -> str
     told = ""
     if _drawn_moving(scene, step):
         told = f"\n\n{DRAW_AT_REST.format(scene=scene.number)}\n{CLOTHES_AD_STAY_IN_PLACE}"
+    if step == ZOOM_IN and picture is not None and not is_close(_drawn_for(picture)):
+        told = f"\n\n{DRAW_CLOSER.format(scene=scene.number)}"
     if step == END_PICTURE:
         scene.ends_on_end_picture = "yes"
     elif step == ZOOM_IN and not is_close(scene.distance):
@@ -90,7 +115,7 @@ def tick(scene: Scene, step: int, *, picture: ProducedItem | None = None) -> str
             scene.distance = "close"
         elif scene.distance:
             # Another distance would put the picture, and the clip filmed from it, out of date.
-            told = f"\n\n{DISTANCE_KEPT.format(scene=scene.number)}"
+            told += f"\n\n{DISTANCE_KEPT.format(scene=scene.number)}"
     scene.save(update_fields=["ends_on_end_picture", "distance"])
     return told
 
@@ -102,6 +127,14 @@ def _drawn_moving(scene: Scene, step: int) -> bool:
         and scene.ends_on_end_picture == "no"
         and one_agent_note.is_people_shot(scene)
     )
+
+
+def _drawn_for(picture: ProducedItem) -> str | None:
+    """The distance the shot had when `picture` was first drawn, or None when none was kept. A
+    picture reused from another scene, or edited, shows what the one it came from shows."""
+    while picture.step is not None and (source := picture.step.made_from or picture.step.picture):
+        picture = source
+    return picture.step.scene_choices().get("distance") if picture.step is not None else None
 
 
 def _drawn_from_a_distance(picture: ProducedItem | None) -> bool:
@@ -261,9 +294,13 @@ def _planned_with_steps(scene: Scene, takes: Sequence[AgentFixTry]) -> Sequence[
     if not takes:
         return [] if _stays_close(scene.said_boxes()) else None
     planned = []
+    was_wide = False
     for take in takes:
-        if _stays_close(_planned_boxes(take)):
+        boxes = _planned_boxes(take)
+        # A shot made close in the plan for step 3's closer picture wasn't planned close.
+        if _stays_close(boxes) and not (was_wide and ticked(take) == ZOOM_IN):
             planned.append(take)
+        was_wide = was_wide or not is_close(boxes.get("distance"))
         if ticked(take) in (END_PICTURE, ZOOM_IN):
             break
     return planned or None
