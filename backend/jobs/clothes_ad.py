@@ -14,6 +14,16 @@ LONGER_SHOTS = "longer_shots"
 # (assembly.py:minimum_film_seconds).
 SHORTEST_SHOT_TOLD = 1.5
 
+# The fix steps of a product that came out wrong in a shot, as the film request's fix_step box
+# numbers them (agents/fix_steps.py).
+STILL, END_PICTURE, ZOOM_IN = 1, 2, 3
+
+
+def read_fix_step(value: Any) -> int | None:
+    """The step a fix_step box names, in a call as it was sent or as it was read. Anything else is
+    no step: a wrong value never stops a take."""
+    return {"1": STILL, "2": END_PICTURE, "3": ZOOM_IN}.get(str(value))
+
 
 def is_clothes_ad(idea: dict[str, Any] | str | None) -> bool:
     # Asked before every Producer turn of any chat: an idea saved as plain words is no clothes ad.

@@ -23,3 +23,4 @@
 Keep the product facing one way while filming: the previous version doesn't recognise the clothes ad's new note before the ideas or the new film closings in a saved chat.
 #2196 Say on every clothes-ad shot whether it ends on an end picture and how far the camera is: the previous version doesn't recognise the clothes ad's new note before the ideas in a saved chat, and refuses a saved plan call that fills the new box.
 #2197 Tell only a clothes-ad shot that ends on an end picture to stay in place: the previous version doesn't recognise the clothes ad's new film closings in a saved chat.
+#2199 Give a clothes ad's fix steps after a failed close shot: the previous version refuses a saved film call that fills the new fix step box.

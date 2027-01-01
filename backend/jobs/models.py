@@ -932,6 +932,9 @@ PLAN_CHOICES = (
 )
 PICTURE_PLAN_CHOICES = ("on_screen", "starts_from", "start_photo", "saved_person_in_shot")
 PRODUCT_FRAME_CHOICES = ("product_setting", "distance")
+# In a film step's said_boxes, on a take ticked as a fix step: the two boxes as they were before
+# the tick changed them (agents/fix_steps.py).
+BEFORE_FIX_STEP = "before_fix_step"
 
 
 def distance_only_said(ends_on_end_picture: str | None, person_in_shot: bool | None) -> bool:
@@ -1846,7 +1849,8 @@ class SceneStep(models.Model):
 
     def scene_choices(self) -> dict[str, Any]:
         """The plan choices a restored scene gets back from this step."""
-        return {**self.plan_choices, **self.said_boxes}
+        said = {name: box for name, box in self.said_boxes.items() if name != BEFORE_FIX_STEP}
+        return {**self.plan_choices, **said}
 
     @staticmethod
     def snapshot(scene: Scene) -> dict[str, Any]:

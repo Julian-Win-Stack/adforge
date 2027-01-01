@@ -242,7 +242,7 @@ def _scene_state(
     states.extend(saved_labels)
     # A finished run's count carries on to the scene's next Producer run (#1130).
     used = run.clips if run is not None else 0
-    states.append(_tries_left(used, running=running is not None))
+    states.append(_tries_left(scene, used, running=running is not None))
     return states
 
 
@@ -303,12 +303,15 @@ def _give_up(scene: Scene, run: SceneAgentRun) -> str:
     return "Given up."
 
 
-def _tries_left(used: int, *, running: bool) -> str:
+def _tries_left(scene: Scene, used: int, *, running: bool) -> str:
+    from . import fix_steps
     from .one_agent_filming import CLIP_TRIES, SAME_SCENE_TRIES
 
     count = f"Tries: {used}/{CLIP_TRIES}."
     if running:
         return count
+    if used < CLIP_TRIES and (fix := fix_steps.next_after_last_take(scene)):
+        return f"{count} Next: {fix}."
     if used < SAME_SCENE_TRIES:
         return f"{count} Next: the scene as written, try {used + 1} of {SAME_SCENE_TRIES}."
     if used < CLIP_TRIES:
