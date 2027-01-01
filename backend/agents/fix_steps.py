@@ -15,6 +15,7 @@ from jobs.models import BEFORE_FIX_STEP, AgentFixTry, ProducedItem, Scene, Scene
 from jobs.picture_rules import CLOTHES_AD_STAY_IN_PLACE
 
 from . import one_agent_note
+from .models import AskedChangeFiling
 
 # Each step's words, read in the steps note, in the film request's box and in the shot's list.
 STEP_WORDS = {
@@ -120,6 +121,27 @@ def after_take(scene: Scene, take: AgentFixTry, *, tries_left: bool) -> tuple[st
     return told, wrong
 
 
+def answers_the_owner(scene: Scene) -> bool:
+    """Whether the shop owner saying the product looks wrong in this scene brings the steps: a
+    clothes ad's shot that is filmed, not a words page or the owner's own footage."""
+    return (
+        makes_clothes_ad(scene.job) and scene.kind != Scene.Kind.TEXT and scene.owner_video is None
+    )
+
+
+def after_the_look_check(scene: Scene, filing: AskedChangeFiling) -> str:
+    """What the Producer is told once it found the look line right for the shop owner's change
+    `filing`: the steps, and how the shot's went."""
+    takes = _takes(scene)
+    since = [
+        take
+        for take in takes
+        if take.tool_call.scene_run and take.tool_call.scene_run.asked_filing_id == filing.pk
+    ]
+    upcoming = _next(scene, takes, since=since)
+    return f"{FIX_STEPS}\n{steps_taken(scene, takes)} Next: {upcoming}."
+
+
 def next_after_last_take(scene: Scene) -> str:
     """What comes next for a shot that is on the fix steps and whose last take's product came out
     wrong, or nothing."""
@@ -182,11 +204,15 @@ def steps_taken(scene: Scene, takes: Sequence[AgentFixTry]) -> str:
     return f"Fix steps of scene {scene.number} so far. " + " ".join(lines)
 
 
-def _next(scene: Scene, takes: Sequence[AgentFixTry]) -> str:
+def _next(
+    scene: Scene, takes: Sequence[AgentFixTry], *, since: Sequence[AgentFixTry] | None = None
+) -> str:
+    """`since` is the takes filmed for the shop owner's latest change, read from `takes` when not
+    given: a change just filed has none yet."""
     step = _taken(scene, takes) + 1
     if step not in STEP_WORDS:
         # Steps used up before the shop owner's latest change don't end the tries it gave.
-        step = _taken(scene, _since_the_owners_change(takes)) + 1
+        step = _taken(scene, _since_the_owners_change(takes) if since is None else since) + 1
     return f"step {step}, {STEP_WORDS[step]}" if step in STEP_WORDS else ALL_TAKEN
 
 

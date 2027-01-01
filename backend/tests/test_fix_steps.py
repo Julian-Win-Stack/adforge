@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from adforge import tracing
-from agents import fix_steps, tasks
+from agents import fix_steps, look_check, tasks
 from agents.fix_steps import (
     ALL_TAKEN,
     DISTANCE_KEPT,
@@ -19,6 +19,7 @@ from agents.fix_steps import (
     STEP_WORDS,
     TRIED,
 )
+from agents.look_check import SELF, CheckProductLook, Enlarged
 from agents.models import AskedChange, AskedChangeFiling, AskedChangeScene, ToolCall
 from agents.one_agent_filming import CLIP_TRIES, FilmScene, retry_notes
 from agents.one_agent_note import scene_now
@@ -248,19 +249,32 @@ def test_a_value_that_is_no_step_is_listed_as_none(ad: Job) -> None:
     assert f"Step 1: {NOT_TRIED}" in _told(AgentFixTry.objects.get(pk=take.pk))
 
 
-def _owner_run(scene: Scene) -> SceneAgentRun:
-    """The run the shop owner's change opens, with its own tries."""
+def _filed(scene: Scene) -> AskedChangeFiling:
+    """The shop owner's change, filed with the box that says the product looks wrong at yes."""
     session = scene.job.session
     assert session is not None
-    message = session.messages.create(seq=1, role=Message.Role.USER, text="The trim is blurred.")
-    change = AskedChange.objects.create(session=session, number=1, description="A clear trim")
-    filing = AskedChangeFiling.objects.create(
+    number = session.messages.count() + 1
+    message = session.messages.create(
+        seq=number, role=Message.Role.USER, text="The trim is blurred."
+    )
+    change = AskedChange.objects.create(session=session, number=number, description="A clear trim")
+    call = _film_call(scene)
+    call.tool = "file_scene_change"
+    call.save(update_fields=["tool"])
+    return AskedChangeFiling.objects.create(
         coverage=AskedChangeScene.objects.create(change=change, scene=scene),
         owner_message=message,
-        tool_call=_film_call(scene),
+        tool_call=call,
         instruction="Show the trim clearly.",
+        product_looks_wrong=True,
     )
-    return AgentFix.objects.get().scene_runs.create(number=2, clips=1, asked_filing=filing)
+
+
+def _owner_run(scene: Scene) -> SceneAgentRun:
+    """The run the shop owner's change opens, with its own tries."""
+    fixing = AgentFix.objects.get()
+    number = fixing.scene_runs.count() + 2
+    return fixing.scene_runs.create(number=number, clips=1, asked_filing=_filed(scene))
 
 
 def test_steps_used_up_before_the_owners_change_do_not_end_its_tries(ad: Job) -> None:
@@ -413,3 +427,95 @@ def test_a_take_finishing_after_the_distance_changed_goes_by_the_new_one(ad: Job
     tasks._finish(step, done, None, ad.session, tracing.Traced())
     row.refresh_from_db()
     assert row.result == "close"
+
+
+# --- The shop owner says the product looks wrong -----------------------------------------------
+
+
+def _look_checked(scene: Scene, look_line: Any = "right") -> str:
+    """What the Producer is told when it answers the look check and nothing is drawn."""
+    boxes = {"look_line": look_line, "picture_change": "The trim blurs.", "fix": SELF}
+    call = _film_call(scene, **boxes)
+    call.tool = CheckProductLook.name
+    call.save(update_fields=["tool"])
+    answer = CheckProductLook.model_validate({"scene": scene.number, **boxes}).run(call)
+    call.refresh_from_db()
+    told = answer if isinstance(answer, str) else answer.text
+    assert call.result == told
+    return told
+
+
+def test_a_right_look_line_brings_the_steps_and_the_shots_list(ad: Job) -> None:
+    """The check passed step 1, but the owner's words decide: the next one is step 2."""
+    scene = _saved(ad, distance="wide", ends_on_end_picture="no")
+    _take(scene, "pass", step=1)
+    filing = _filed(scene)
+    told = _look_checked(scene)
+    assert f"{FIX_STEPS}\nFix steps of scene 1 so far. Step 1: {PASSED_TRY}." in told
+    assert told.endswith(NEXT[2])
+    # The picture can be right, so it isn't told to draw a new one whatever it found.
+    assert look_check.SELF_TOLD_WITH_STEPS.format(scene=1) in told
+    assert look_check.SELF_TOLD.format(scene=1) not in told
+    filing.refresh_from_db()
+    assert filing.look_checked is not None
+
+
+def test_a_changed_look_line_brings_todays_answer(ad: Job) -> None:
+    ad.product.product_look_status = "ready"
+    ad.product.save(update_fields=["product_look_status"])
+    scene = _saved(ad, distance="close", ends_on_end_picture="no")
+    _filed(scene)
+    told = _look_checked(scene, [{"part": "parts", "text": "a dress with an open trim"}])
+    assert told.endswith(look_check.SELF_TOLD.format(scene=1))
+    assert FIX_STEPS not in told
+
+
+@pytest.mark.parametrize("other", ["another ad", "the owner's own footage", "a words page"])
+def test_any_other_scene_gets_todays_answer(ad: Job, other: str) -> None:
+    scene = _saved(ad, distance="close", ends_on_end_picture="no")
+    if other == "another ad":
+        ad.chosen_plan = {"idea": {"title": "A gift"}}
+        ad.save(update_fields=["chosen_plan"])
+    elif other == "a words page":
+        scene.kind = Scene.Kind.TEXT
+    else:
+        scene.owner_video = 1
+    scene.save()
+    _filed(scene)
+    scene = Scene.objects.get(pk=scene.pk)
+    handed, _ = look_check.hand_over(scene, Enlarged(None, []))
+    assert look_check.ONLY_THE_VIDEO not in handed
+    told = _look_checked(scene)
+    assert told.endswith(look_check.SELF_TOLD.format(scene=1))
+    assert FIX_STEPS not in told
+
+
+def test_the_filing_says_what_to_answer_when_only_the_video_is_wrong(ad: Job) -> None:
+    scene = _saved(ad, distance="close", ends_on_end_picture="no")
+    handed, _ = look_check.hand_over(scene, Enlarged(None, []))
+    assert handed.endswith(look_check.ONLY_THE_VIDEO)
+
+
+@pytest.mark.parametrize(("ends", "upcoming"), [("no", 1), ("yes", 3)])
+def test_a_shot_with_no_step_on_record_starts_from_its_plan(
+    ad: Job, ends: str, upcoming: int
+) -> None:
+    scene = _saved(ad, distance="close", ends_on_end_picture=ends)
+    _take(scene, "pass")
+    _filed(scene)
+    assert _look_checked(scene).endswith(NEXT[upcoming])
+
+
+def test_a_new_change_is_not_told_every_step_is_used_up(ad: Job) -> None:
+    """Steps used up for the owner's earlier change don't end the tries this one gives, but a take
+    already filmed for this one counts."""
+    scene = _saved(ad, distance="close", ends_on_end_picture="no")
+    _take(scene)
+    run = _owner_run(scene)
+    for step in STEP_WORDS:
+        _take(scene, step=step, run=run)
+    later = _owner_run(scene)
+    assert later.asked_filing is not None
+    assert fix_steps.after_the_look_check(scene, later.asked_filing).endswith(NEXT[3])
+    _take(scene, step=3, run=later)
+    assert fix_steps.after_the_look_check(scene, later.asked_filing).endswith(f"{ALL_TAKEN}.")
