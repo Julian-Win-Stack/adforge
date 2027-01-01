@@ -50,8 +50,12 @@ from jobs.picture_rules import (
     BEFORE_FILM_FACT,
     CLOTHES_AD_PEOPLE_BEFORE_FILM,
     CLOTHES_AD_PEOPLE_FILM_FACT,
+    CLOTHES_AD_STAY_BEFORE_FILM,
+    CLOTHES_AD_STAY_FILM_FACT,
     DEC29_CLOTHES_AD_PEOPLE_BEFORE_FILM,
     DEC29_CLOTHES_AD_PEOPLE_FILM_FACT,
+    JAN1_CLOTHES_AD_PEOPLE_BEFORE_FILM,
+    JAN1_CLOTHES_AD_PEOPLE_FILM_FACT,
     OPEN_RULE,
     PACKAGING_FACT,
     PEOPLE_BEFORE_FILM,
@@ -1160,16 +1164,25 @@ def with_before_film_fact(scene: Scene, answer: str) -> str:
         answer = f"{answer}\n\n{polished}"
     if one_agent_note.is_people_shot(scene):
         if makes_clothes_ad(scene.job):
-            if makes_longer_shots(scene.job):
-                fact, people = CLOTHES_AD_PEOPLE_FILM_FACT, CLOTHES_AD_PEOPLE_BEFORE_FILM
-            else:
-                fact = DEC29_CLOTHES_AD_PEOPLE_FILM_FACT
-                people = DEC29_CLOTHES_AD_PEOPLE_BEFORE_FILM
+            fact, people = _clothes_ad_film_words(scene)
             closing = fact if shows_product else people
         else:
             closing = PEOPLE_FILM_FACT if shows_product else PEOPLE_BEFORE_FILM
         return f"{answer}\n\n{closing}"
     return f"{answer}\n\n{BEFORE_FILM_FACT}" if shows_product else answer
+
+
+def _clothes_ad_film_words(scene: Scene) -> tuple[str, str]:
+    """What a clothes ad's shot of a person is told, with the product in it and without. Only one
+    that ends on an end picture is told to stay in place."""
+    if not makes_longer_shots(scene.job):
+        return DEC29_CLOTHES_AD_PEOPLE_FILM_FACT, DEC29_CLOTHES_AD_PEOPLE_BEFORE_FILM
+    if scene.ends_on_end_picture == "yes":
+        return CLOTHES_AD_STAY_FILM_FACT, CLOTHES_AD_STAY_BEFORE_FILM
+    if scene.ends_on_end_picture == "no":
+        return CLOTHES_AD_PEOPLE_FILM_FACT, CLOTHES_AD_PEOPLE_BEFORE_FILM
+    # Saved before the box existed: the note such a shot was already getting.
+    return JAN1_CLOTHES_AD_PEOPLE_FILM_FACT, JAN1_CLOTHES_AD_PEOPLE_BEFORE_FILM
 
 
 def polished_not_filmed(job: Job) -> str:

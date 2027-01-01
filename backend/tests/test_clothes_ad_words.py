@@ -166,38 +166,77 @@ def test_a_saved_plan_gets_the_tip_of_its_own_kind(plan: dict[str, Any] | None, 
     assert plan_tools._worn_clothes_advice(Job(chosen_plan=plan)) == tip
 
 
+SEEN = {"saved_person_in_shot": True}
+UNSEEN = {**SEEN, "product_motion": "not shown"}
+
+
+def _before_filming(idea: dict[str, Any], **fields: Any) -> str:
+    """What follows a new starting picture of one shot."""
+    scene = Scene(job=Job(chosen_plan={"idea": idea}), number=1, kind=Scene.Kind.BROLL, **fields)
+    return one_agent_scenes.with_before_film_fact(scene, "Picture ready.").removeprefix(
+        "Picture ready.\n\n"
+    )
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("fields", "clothes_closing", "older_closing", "closing"),
+    ("product", "people", "not_said"),
     [
         (
-            {"saved_person_in_shot": True},
+            SEEN,
             picture_rules.CLOTHES_AD_PEOPLE_FILM_FACT,
+            picture_rules.JAN1_CLOTHES_AD_PEOPLE_FILM_FACT,
+        ),
+        (
+            UNSEEN,
+            picture_rules.CLOTHES_AD_PEOPLE_BEFORE_FILM,
+            picture_rules.JAN1_CLOTHES_AD_PEOPLE_BEFORE_FILM,
+        ),
+    ],
+    ids=["product and person", "person"],
+)
+def test_only_a_shot_that_ends_on_an_end_picture_is_told_to_stay_in_place(
+    product: dict[str, Any], people: str, not_said: str
+) -> None:
+    stay = picture_rules.CLOTHES_AD_STAY_IN_PLACE
+
+    assert _before_filming(CLOTHES, ends_on_end_picture="yes", **product) == f"{people}\n{stay}"
+    assert _before_filming(CLOTHES, ends_on_end_picture="no", **product) == people
+    # Saved before the box existed: the whole note such a shot was given.
+    assert _before_filming(CLOTHES, ends_on_end_picture="", **product) == not_said
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("fields", "older_closing", "closing"),
+    [
+        (
+            SEEN,
             picture_rules.DEC29_CLOTHES_AD_PEOPLE_FILM_FACT,
             picture_rules.PEOPLE_FILM_FACT,
         ),
         (
-            {"saved_person_in_shot": True, "product_motion": "not shown"},
-            picture_rules.CLOTHES_AD_PEOPLE_BEFORE_FILM,
+            UNSEEN,
             picture_rules.DEC29_CLOTHES_AD_PEOPLE_BEFORE_FILM,
             picture_rules.PEOPLE_BEFORE_FILM,
         ),
-        ({}, *[picture_rules.BEFORE_FILM_FACT] * 3),
+        ({}, *[picture_rules.BEFORE_FILM_FACT] * 2),
     ],
     ids=["product and person", "person", "product"],
 )
-def test_a_clothes_ads_person_shot_closes_with_its_own_film_words(
-    fields: dict[str, Any], clothes_closing: str, older_closing: str, closing: str
+def test_other_ads_and_older_clothes_ads_keep_their_own_film_words(
+    fields: dict[str, Any], older_closing: str, closing: str
 ) -> None:
-    for idea, expected in (
-        (CLOTHES, clothes_closing),
-        (OLDER_CLOTHES, older_closing),
-        (TRY_ON, closing),
-        (STORY, closing),
-    ):
-        job = Job(chosen_plan={"idea": idea})
-        scene = Scene(job=job, number=1, kind=Scene.Kind.BROLL, **fields)
+    # Older clothes ads are asked for the box too, and never had the stay-in-place advice.
+    for box in ("", "no", "yes"):
+        told = _before_filming(OLDER_CLOTHES, ends_on_end_picture=box, **fields)
+        assert told == older_closing
+    assert _before_filming(TRY_ON, **fields) == closing
+    assert _before_filming(STORY, **fields) == closing
 
-        answer = one_agent_scenes.with_before_film_fact(scene, "Picture ready.")
 
-        assert answer == f"Picture ready.\n\n{expected}"
+@pytest.mark.django_db
+def test_a_clothes_ads_product_alone_is_never_told_about_a_person() -> None:
+    told = _before_filming(CLOTHES, ends_on_end_picture="yes")
+
+    assert told == picture_rules.BEFORE_FILM_FACT

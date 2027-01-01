@@ -540,6 +540,42 @@ CLOTHES_AD_PEOPLE_BEFORE_FILM = with_one_change(
         PEOPLE_BEFORE_FILM,
         "Beyond using the product, keep that movement off it, because the video model redraws a "
         "product that moves.",
+        "Wind may move the clothes.",
+    ),
+    "Fill the clip's seconds with small real movements in time order (a hand pushing hair back, "
+    "reaching for the next thing).",
+    "In this ad the edit keeps only the best 1.5 to 3 seconds of the clip, so write one simple "
+    "movement that is going from the first frame to the last at an even pace, with no start, no "
+    "stop and no second action. The head stays up and the eyes stay on where the person is "
+    "heading.",
+)
+# Only for a shot that ends on an end picture: on a shot of someone walking, it froze the person in
+# the middle of a step (spec #2194).
+CLOTHES_AD_STAY_IN_PLACE = (
+    "This shot is filmed with the person staying in place, which takes the place of the advice "
+    "above to keep an action going: the person is at rest, and the part of the body the detail is "
+    "on keeps facing the camera and stays in place. The video model redraws fabric when the body "
+    "under it moves, and finishes a movement it finds half done. The request says which way the "
+    "person faces, and that the part of the body the detail is on faces the camera and stays in "
+    "place the whole time. Then it says what moves, none of it with an end position: the fabric "
+    "in a steady breeze from the first frame to the last, something behind out of focus. The "
+    "camera pushes in slowly, and the clip ends on a closer end picture: a close frame previewed "
+    "with show_close_frame holds the detail best. The cost is that the last half second goes "
+    "nearly still."
+)
+# When the plan stops saying a shot ends on an end picture, after its starting picture was made.
+CLOTHES_AD_KEEP_MOVING = (
+    "Any earlier advice to film this shot with the person staying in place no longer applies to "
+    "it. Write one simple movement that is going from the first frame to the last at an even pace."
+)
+CLOTHES_AD_STAY_BEFORE_FILM = f"{CLOTHES_AD_PEOPLE_BEFORE_FILM}\n{CLOTHES_AD_STAY_IN_PLACE}"
+# Sent until only a shot that ends on an end picture was told to stay in place (spec #2194). A shot
+# that never said whether it does (saved before the box) still gets it.
+JAN1_CLOTHES_AD_PEOPLE_BEFORE_FILM = with_one_change(
+    with_one_change(
+        PEOPLE_BEFORE_FILM,
+        "Beyond using the product, keep that movement off it, because the video model redraws a "
+        "product that moves.",
         "Wind may move the clothes. In a close shot the body under the detail stays still, because "
         "the video model redraws fabric when the body under it moves.",
     ),
@@ -576,6 +612,8 @@ DEC29_CLOTHES_AD_PEOPLE_BEFORE_FILM = with_one_change(
 # One block (single line break), so split_picture_answer sees one closing.
 PEOPLE_FILM_FACT = f"{BEFORE_FILM_FACT}\n{PEOPLE_BEFORE_FILM}"
 CLOTHES_AD_PEOPLE_FILM_FACT = f"{BEFORE_FILM_FACT}\n{CLOTHES_AD_PEOPLE_BEFORE_FILM}"
+CLOTHES_AD_STAY_FILM_FACT = f"{BEFORE_FILM_FACT}\n{CLOTHES_AD_STAY_BEFORE_FILM}"
+JAN1_CLOTHES_AD_PEOPLE_FILM_FACT = f"{BEFORE_FILM_FACT}\n{JAN1_CLOTHES_AD_PEOPLE_BEFORE_FILM}"
 DEC31_PEOPLE_FILM_FACT = f"{DEC31_BEFORE_FILM_FACT}\n{DEC31_PEOPLE_BEFORE_FILM}"
 DEC31_CLOTHES_AD_PEOPLE_FILM_FACT = (
     f"{DEC31_BEFORE_FILM_FACT}\n{DEC31_CLOTHES_AD_PEOPLE_BEFORE_FILM}"
@@ -591,6 +629,10 @@ FILM_CLOSINGS = (
     PEOPLE_BEFORE_FILM,
     CLOTHES_AD_PEOPLE_FILM_FACT,
     CLOTHES_AD_PEOPLE_BEFORE_FILM,
+    CLOTHES_AD_STAY_FILM_FACT,
+    CLOTHES_AD_STAY_BEFORE_FILM,
+    JAN1_CLOTHES_AD_PEOPLE_FILM_FACT,
+    JAN1_CLOTHES_AD_PEOPLE_BEFORE_FILM,
     DEC31_BEFORE_FILM_FACT,
     DEC31_PEOPLE_FILM_FACT,
     DEC31_PEOPLE_BEFORE_FILM,
