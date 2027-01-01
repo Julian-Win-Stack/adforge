@@ -145,7 +145,7 @@ def test_the_ruling_says_which_words_and_models_judged_it(judged: ProducedItem) 
     assert ruling(judged)["wording"] == wording_version(scene=True)
     assert ruling(judged)["models"] == {
         check: MODEL_FOR_PURPOSE[f"check_clip_{check}"]
-        for check in ("references", "product", "pass_through", "turn")
+        for check in ("references", "product", "pass_through")
     }
     for call in ModelCall.objects.filter(purpose__startswith="check_clip_"):
         assert call.model == MODEL_FOR_PURPOSE[call.purpose]

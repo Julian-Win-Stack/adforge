@@ -75,7 +75,6 @@ def _clip_cost(*, music: bool = True) -> Decimal:
                 ("check_clip_pass_through", 4),
                 ("check_clip_product", 2),
                 ("check_clip_references", 2),
-                ("check_clip_turn", 2),
             )
         )
         + 2

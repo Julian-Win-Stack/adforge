@@ -5,7 +5,6 @@ import json
 import os
 import time
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -118,7 +117,7 @@ def test_a_rejudge_cuts_fresh_pictures_when_a_kept_one_was_deleted(
         "references": references,
     }
     clip = ProducedItem(file="clip.mp4", ruling={"pictures": kept})
-    sent: Any = SimpleNamespace(starting_picture=None)
+    sent: Any = None
     assert clip_judge.judged_pictures(clip, sent) == kept
 
     file_store.delete(kept["sides"][0]["key"])

@@ -1,6 +1,5 @@
 """Judge a clip against its references and check for pass-throughs in its motion.
-PRODUCT and PASS_THROUGH settle its verdict, for first clips and owner-note remakes alike. TURN
-only tells the Producer about a turn to a side the video model was never shown.
+PRODUCT and PASS_THROUGH settle its verdict, for first clips and owner-note remakes alike.
 The model and frame rates stay the same. Historical SIDES and motion rulings remain readable.
 """
 
@@ -63,7 +62,7 @@ logger = logging.getLogger(__name__)
 # made by every ask alike, not noise a vote evens out (ADR 0008).
 ASKS = 1
 
-# PASS_THROUGH, TURN and the first question: the frame nearest each 1/FRAMES_PER_SECOND second.
+# PASS_THROUGH and the first question: the frame nearest each 1/FRAMES_PER_SECOND second.
 FRAMES_PER_SECOND = 5
 # PRODUCT's frames, the same way: twice as many, so it sees the moment a product is edge-on and
 # the frames right before and after, where a turn's direction shows (5 stills missed every
@@ -285,60 +284,6 @@ class ProductVerdict(BaseModel):
     )
 
 
-# Julian, Dec 31 2026: one question about a turn, for every product. A yes never fails the clip:
-# the Producer sees that second enlarged and decides (agents/scene_agent/turn_sheet.py).
-TURN_CHECK = """\
-You check an AI-made video clip for a product ad. First you see the pictures the video model \
-that made the clip was given, such as the one the clip starts from and the one it ends on. Then \
-you see frames from the clip, in order, each labelled with its time in \
-seconds.
-
-Your one question: did the product, or the body wearing or holding it, turn to a side those \
-pictures don't show, and at which second is that first clear? The video model makes up any side \
-its pictures don't show, so the product there can be wrong even when it looks fine.
-
-Work in three steps.
-1. For each picture, write which way the product faces, and the part of the body it is on.
-2. Follow both through the frames and write which way they face as the clip goes on.
-3. Decide. "yes" when the product ends up, at any moment, with a side toward the camera that no \
-picture shows, because it turned or the body turned it. "no" when it keeps facing as in a \
-picture, or only sways, bends, shifts a few degrees, comes closer or is filmed closer, or when \
-only the head or a hand that isn't holding it turns. Also "no" when the product isn't in the \
-clip.
-
-You do not judge whether that side looks right."""
-
-
-class TurnHandoff(Handoff):
-    product: str
-
-
-class TurnAnswer(BaseModel):
-    faces_in_the_pictures: str
-    faces_in_the_clip: str = Field(
-        description="Which way the product and the body it is on face, with the frame times."
-    )
-    answer: Literal["yes", "no"]
-    second: float | None = Field(
-        description="On a yes, the time of the first frame where the unseen side is clearly in "
-        "view. Null on a no."
-    )
-    what: str = Field(
-        description="One sentence: what turned, and from which side to which, or what stayed."
-    )
-
-    @model_validator(mode="after")
-    def _a_yes_names_its_second(self) -> Self:
-        if self.answer == "yes" and (
-            self.second is None
-            or not math.isfinite(self.second)
-            or self.second < 0
-            or not self.what.strip()
-        ):
-            raise ValueError("A yes must name the frame time and say what turned.")
-        return self
-
-
 # Historical clip description with its sent list: replace the shop-photo input description.
 MOTION_SHOP_PHOTO_PARAGRAPH = (
     "You may also be shown one shop photo of the product, and facts about it from the shop. They "
@@ -482,10 +427,6 @@ class SentMotionCheckHandoff(SentClipCheckHandoff):
 # ---------------------------------------------------------------- the ruling
 
 Verdict = Literal["pass", "fail", "unsure", "not_checked"]
-
-# Where a ruling keeps a turn to a side the video model was never shown: its second and what
-# turned. It is a flag for the Producer, so it changes no verdict.
-TURNED = "turned"
 
 # The first check of a ruling: PRODUCT, for a clip judged against its sent list (#228); SIDES
 # in a ruling made before every B-roll clip had one, which is still read. A ruling's answers
@@ -706,7 +647,7 @@ def judge_clip(step: SceneStep, clip: ProducedItem) -> dict[str, Any]:
 
 
 def _judge_against_sent(step: SceneStep, clip: ProducedItem, sent: SentList) -> dict[str, Any]:
-    """Judge first clips and remakes with PRODUCT and PASS_THROUGH, and ask TURN beside them.
+    """Judge first clips and remakes with PRODUCT and PASS_THROUGH only.
     The first question may skip PRODUCT for an unshown requested state, or leave out a
     missing detail. PASS_THROUGH always runs on the current clip's frames and scene order.
     """
@@ -736,19 +677,7 @@ def judged_pictures(clip: ProducedItem, sent: SentList) -> dict[str, Any]:
     if pictures and all(still_kept(each) for each in pictures.values()):
         return pictures
     references = sent_references(sent)
-    beside = max(len(references), len(video_model_pictures(sent)))
-    return {**cut_pictures(clip.file, beside=beside), "references": references}
-
-
-def video_model_pictures(sent: SentList) -> list[dict[str, Any]]:
-    """What the video model itself was given, for the turn question: the starting picture and
-    the end picture, or an older or example clip's references. Each has its "label" and "key"."""
-    if sent.starting_picture is None:
-        return sent_references(sent)
-    shown = [{"label": STARTING_PICTURE_LABEL, "key": sent.starting_picture.file}]
-    if sent.end_picture is not None:
-        shown.append({"label": END_PICTURE_LABEL, "key": sent.end_picture.file})
-    return shown
+    return {**cut_pictures(clip.file, beside=len(references)), "references": references}
 
 
 def kept_frames(clip: ProducedItem) -> list[dict[str, Any]] | None:
@@ -900,26 +829,13 @@ def _asked_against_sent(
             frames=_times(pictures["frames"]),
         )
     ]
-    given = video_model_pictures(sent)
-    turn_ask = _Ask(
-        "check_clip_turn",
-        TURN_CHECK,
-        TurnHandoff(product=told["product"]),
-        TurnAnswer,
-        [
-            *(Image(label=each["label"], key=each["key"]) for each in given),
-            *_frames_shown(pictures["frames"]),
-        ],
-        references=0,
-        # A refused frame leaves this unanswered: it is only a flag, so it isn't asked past it.
-    )
-    asks = [*product_asks, *pass_through_asks, turn_ask]
+    asks = product_asks + pass_through_asks
     with ThreadPoolExecutor(max_workers=len(asks)) as pool:
         asked = [
             pool.submit(contextvars.copy_context().run, closing_its_connection, _answer, step, each)
             for each in asks
         ]
-        *answers, turn = [each.result() for each in asked]
+        answers = [each.result() for each in asked]
     product = [
         _about(piece, each) if piece is not None else each
         for (_, piece), each in zip(asked_about, answers, strict=False)
@@ -961,9 +877,6 @@ def _asked_against_sent(
     if cannot_tell is not None:
         ruling["cannot_tell"] = cannot_tell
     ruling["answers"]["references"] = first.answer
-    ruling["answers"]["turn"] = turn.answer
-    if turn.answer is not None and turn.answer["answer"] == "yes":
-        ruling[TURNED] = {"second": turn.answer["second"], "what": turn.answer["what"]}
     # The first question's own refusal is told by the notice above, not as the clip's: it
     # never leaves a reference out (references=0), so a refusal leaves it unanswered and
     # PRODUCT runs, which leaves the picture out and says so.
@@ -996,7 +909,6 @@ def _sent_ruling_facts(step: SceneStep, clip: ProducedItem) -> dict[str, Any]:
                 "check_clip_references",
                 "check_clip_product",
                 "check_clip_pass_through",
-                "check_clip_turn",
             )
         },
         "pictures": (clip.ruling or {}).get("pictures"),
@@ -1296,7 +1208,6 @@ def sent_pictures(sent: SentList, label: str) -> list[Image]:
 # what the video API got (section 2): each picture by its number with the prompt's sentence
 # naming it, each piece's first frame with how its frames were cut and that sentence.
 STARTING_PICTURE_LABEL = "Starting picture: what the video model was given."
-END_PICTURE_LABEL = "End picture: what the video model was given as the last frame."
 PICTURE_PHOTO_LABEL = "Real product photo {}, sent to the picture model, not the video model: {}"
 # A page view code added beside the agent's picks (spec #514, library.PAGE_VIEW_TIER).
 PAGE_VIEW_LABEL = (
@@ -1460,7 +1371,7 @@ def cut_pictures(
 ) -> dict[str, list[dict[str, Any]]]:
     """The pictures the judge is shown of the clip at `clip`, kept in the file store, each
     with the time in seconds of each frame in it: "sides" for PRODUCT, PRODUCT_FRAMES_PER_SECOND
-    a second; "frames" for PASS_THROUGH, TURN and the first question, FRAMES_PER_SECOND a second
+    a second; "frames" for PASS_THROUGH and the first question, FRAMES_PER_SECOND a second
     (frames.py in the harness). `sets` names the ones wanted, both unless told. Frames that
     wouldn't fit in one ask beside `beside` other pictures are joined side by side, as few in
     a row as fit."""
@@ -1580,12 +1491,11 @@ def wording_version(*, scene: bool = False, talking: bool = False, gender: str =
     Talking clips also include the sentence that tells the judge to expect on-camera talking.
     """
     told = [
-        f"product {PRODUCT_FRAMES_PER_SECOND} frames a second, pass-through, turn and the first "
-        f"question {FRAMES_PER_SECOND}, at most {PIECE_FRAMES_SHOWN} of the pieces' frames",
+        f"product {PRODUCT_FRAMES_PER_SECOND} frames a second, pass-through and the first question "
+        f"{FRAMES_PER_SECOND}, at most {PIECE_FRAMES_SHOWN} of the pieces' frames",
         REFERENCES_QUESTION,
         PRODUCT_CHECK,
         PASS_THROUGH_CHECK,
-        TURN_CHECK,
         BEHAVIOUR_FRAME,
         DETAIL_LEFT_OUT,
         SENT_PICTURE_LABEL,
@@ -1602,8 +1512,6 @@ def wording_version(*, scene: bool = False, talking: bool = False, gender: str =
                 ProductVerdict,
                 PassThroughHandoff,
                 PassThroughAnswer,
-                TurnHandoff,
-                TurnAnswer,
             )
         ),
     ]
@@ -1611,7 +1519,6 @@ def wording_version(*, scene: bool = False, talking: bool = False, gender: str =
         told += [
             SCENE_REFERENCES_FRAME,
             STARTING_PICTURE_LABEL,
-            END_PICTURE_LABEL,
             PICTURE_PHOTO_LABEL,
             PAGE_VIEW_LABEL,
             JUDGE_COLOUR_RULE,
