@@ -230,6 +230,15 @@ def test_step_3_on_the_very_first_take_counts_the_planned_steps(ad: Job) -> None
     assert f"Step 1: {PLANNED}. Step 2: {PLANNED}. Step 3: {FAILED_TRY}." in told
 
 
+def test_a_shot_made_close_in_the_plan_for_step_3_was_not_planned_close(ad: Job) -> None:
+    scene = _saved(ad, distance="wide", ends_on_end_picture="yes")
+    _take(scene)
+    scene.distance = "close"
+    scene.save(update_fields=["distance"])
+    told = _told(_take(scene, step=3))
+    assert f"Step 1: {NOT_TRIED}. Step 2: {NOT_TRIED}. Step 3: {FAILED_TRY}." in told
+
+
 def test_an_end_picture_added_to_the_plan_counts_only_once_filmed(ad: Job) -> None:
     scene = _saved(ad, distance="close", ends_on_end_picture="no")
     moving = _take(scene)
@@ -386,17 +395,32 @@ def test_a_picture_drawn_after_the_shot_became_close_is_a_close_one(ad: Job) -> 
     assert DRAW_CLOSER.format(scene=1) not in fix_steps.tick(scene, 3, picture=_pictured(scene))
 
 
+@pytest.mark.parametrize("came_by", ["made_from", "picture"], ids=["reused", "edited"])
 @pytest.mark.parametrize(("drawn", "told"), [("wide", True), ("close", False)])
-def test_a_reused_picture_is_as_close_as_it_was_drawn(ad: Job, drawn: str, told: bool) -> None:
-    """Not as close as the scene that takes it over."""
+def test_a_picture_made_from_another_is_as_close_as_that_one(
+    ad: Job, drawn: str, told: bool, came_by: str
+) -> None:
+    """Not as close as the shot is once it is reused or edited."""
     scene = _saved(ad, distance=drawn, ends_on_end_picture="yes")
     source = _pictured(scene)
     scene.distance = "close" if drawn == "wide" else "wide"
-    reused = _pictured(scene)
-    assert reused.step is not None
-    reused.step.made_from = source
-    answer = fix_steps.tick(scene, 3, picture=reused)
+    made = _pictured(scene)
+    setattr(made.step, came_by, source)
+    answer = fix_steps.tick(scene, 3, picture=made)
     assert (DRAW_CLOSER.format(scene=1) in answer) is told
+
+
+def test_a_picture_that_kept_no_distance_is_not_known_to_be_close(ad: Job) -> None:
+    scene = _saved(ad, distance="close", ends_on_end_picture="yes")
+    picture = _pictured(scene)
+    assert picture.step is not None
+    picture.step.said_boxes = {}
+    assert DRAW_CLOSER.format(scene=1) in fix_steps.tick(scene, 3, picture=picture)
+
+
+def test_a_take_filmed_from_example_pictures_is_not_told_of_a_starting_picture(ad: Job) -> None:
+    scene = _saved(ad, distance="wide", ends_on_end_picture="yes")
+    assert fix_steps.tick(scene, 3, picture=None) == ""
 
 
 def test_another_ad_ignores_a_ticked_step(ad: Job) -> None:

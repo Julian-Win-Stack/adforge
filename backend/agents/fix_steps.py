@@ -104,7 +104,7 @@ def tick(scene: Scene, step: int, *, picture: ProducedItem | None = None) -> str
     told = ""
     if _drawn_moving(scene, step):
         told = f"\n\n{DRAW_AT_REST.format(scene=scene.number)}\n{CLOTHES_AD_STAY_IN_PLACE}"
-    if step == ZOOM_IN and not is_close(_drawn_for(scene, picture)):
+    if step == ZOOM_IN and picture is not None and not is_close(_drawn_for(picture)):
         told = f"\n\n{DRAW_CLOSER.format(scene=scene.number)}"
     if step == END_PICTURE:
         scene.ends_on_end_picture = "yes"
@@ -129,13 +129,12 @@ def _drawn_moving(scene: Scene, step: int) -> bool:
     )
 
 
-def _drawn_for(scene: Scene, picture: ProducedItem | None) -> str:
-    """The distance the shot had when `picture` was drawn, or its distance now when none was kept.
-    A picture reused from another scene goes by its own drawing."""
-    while picture is not None and picture.step is not None and picture.step.made_from is not None:
-        picture = picture.step.made_from
-    kept = picture.step.scene_choices().get("distance") if picture and picture.step else None
-    return str(kept or scene.distance)
+def _drawn_for(picture: ProducedItem) -> str | None:
+    """The distance the shot had when `picture` was first drawn, or None when none was kept. A
+    picture reused from another scene, or edited, shows what the one it came from shows."""
+    while picture.step is not None and (source := picture.step.made_from or picture.step.picture):
+        picture = source
+    return picture.step.scene_choices().get("distance") if picture.step is not None else None
 
 
 def _drawn_from_a_distance(picture: ProducedItem | None) -> bool:
@@ -295,9 +294,13 @@ def _planned_with_steps(scene: Scene, takes: Sequence[AgentFixTry]) -> Sequence[
     if not takes:
         return [] if _stays_close(scene.said_boxes()) else None
     planned = []
+    was_wide = False
     for take in takes:
-        if _stays_close(_planned_boxes(take)):
+        boxes = _planned_boxes(take)
+        # A shot made close in the plan for step 3's closer picture wasn't planned close.
+        if _stays_close(boxes) and not (was_wide and ticked(take) == ZOOM_IN):
             planned.append(take)
+        was_wide = was_wide or not is_close(boxes.get("distance"))
         if ticked(take) in (END_PICTURE, ZOOM_IN):
             break
     return planned or None
