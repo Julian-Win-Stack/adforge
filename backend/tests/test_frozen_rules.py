@@ -1544,22 +1544,32 @@ def test_the_clothes_ad_changes_one_passage_of_each_people_note() -> None:
         "In this ad the edit keeps only the best 1.5 to 3 seconds of the clip, so write one simple "
         "movement that is going from the first frame to the last at an even pace, with no start, "
         "no stop and no second action. The head stays up and the eyes stay on where the person is "
-        "heading. A close shot of a detail is filmed another way: the person stands there, and the "
-        "body under the detail stays in place, because the video model finishes a movement it "
-        "finds half done, such as a foot already off the ground, as a step or a turn. Its "
-        "request says which way the person stands, that "
-        "the feet stay exactly where they are and that the body under the detail faces the camera "
-        "the whole time. Then it says what moves: the fabric in a steady breeze from the first "
-        "frame to the last, something behind out of focus, the camera pushing in slowly. The "
-        "detail holds best with a push in to a close frame previewed with show_close_frame. The "
-        "cost is that the last half second goes nearly still.",
+        "heading.",
     ).replace(
         "Beyond using the product, keep that movement off it, because the video model redraws a "
         "product that moves.",
-        "Wind may move the clothes. In a close shot the body under the detail stays still, because "
-        "the video model redraws fabric when the body under it moves.",
+        "Wind may move the clothes.",
     )
     assert CLOTHES_AD_PEOPLE_FILM_FACT == f"{BEFORE_FILM_FACT}\n{CLOTHES_AD_PEOPLE_BEFORE_FILM}"
+
+
+# Julian's go, Dec 31 2026 (spec #2194): told before every shot, this froze a walking person in the
+# middle of a step, and the sentence about the feet came from a test on trousers.
+def test_the_stay_in_place_advice_is_its_own_text() -> None:
+    from jobs.picture_rules import CLOTHES_AD_STAY_IN_PLACE
+
+    assert CLOTHES_AD_STAY_IN_PLACE == (
+        "This shot is filmed with the person staying in place, which takes the place of the "
+        "advice above to keep an action going: the person is at rest, and the part of the body "
+        "the detail is on keeps facing the camera and stays in place. The video model redraws "
+        "fabric when the body under it moves, and finishes a movement it finds half done. The "
+        "request says which way the person faces, and that the part of the body the detail is on "
+        "faces the camera and stays in place the whole time. Then it says what moves, none of it "
+        "with an end position: the fabric in a steady breeze from the first frame to the last, "
+        "something behind out of focus. The camera pushes in slowly, and the clip ends on a "
+        "closer end picture: a close frame previewed with show_close_frame holds the detail best. "
+        "The cost is that the last half second goes nearly still."
+    )
 
 
 # Until Dec 30 2026 the clothes ad had about 8 shots, some of 1 second. An ad from an idea saved
@@ -1580,6 +1590,9 @@ def test_an_older_clothes_ad_keeps_every_word_it_was_given() -> None:
         DEC29_BEATS_NOTE: "871c0e96b27521a1",
         # Sent until each shot said its distance and whether it ends on an end picture.
         picture_rules.JAN1_CLOTHES_BEFORE_IDEAS: "107af88fed8b1700",
+        # Sent until only a shot that ends on an end picture was told to stay in place.
+        picture_rules.JAN1_CLOTHES_AD_PEOPLE_FILM_FACT: "5e1670cc18a161cc",
+        picture_rules.JAN1_CLOTHES_AD_PEOPLE_BEFORE_FILM: "101d5fc8921e9456",
         # Sent until the close shot kept the body in place.
         picture_rules.DEC31_CLOTHES_BEFORE_IDEAS: "708c31bec654be0d",
         picture_rules.DEC31_PEOPLE_FILM_FACT: "4ad655cd4c9ff24e",
