@@ -4,8 +4,9 @@ notes it changes are in jobs/picture_rules.py.
 
 Each DEC29_ text is what was sent before Julian made the shots longer on Dec 30, 2026. An ad from
 an idea saved before then still gets it (jobs/clothes_ad.py:has_longer_shots). DEC31_ is what was
-sent until the close shot kept the body under the detail in place. Both are written apart from the
-current texts, so a current text can change without reaching them."""
+sent until the close shot kept the body under the detail in place, and JAN1_ until each shot said
+its distance and whether it ends on an end picture. All are written apart from the current texts, so
+a current text can change without reaching them."""
 
 
 def with_one_change(note: str, old: str, new: str) -> str:
@@ -14,6 +15,18 @@ def with_one_change(note: str, old: str, new: str) -> str:
     assert note.count(old) == 1
     return note.replace(old, new)
 
+
+# When a shot ends on an end picture (spec #2194). Read in the plan's ends_on_end_picture box and in
+# both notes below.
+END_PICTURE_WHEN = (
+    "yes only when the person stays in place (a camera move, or movement with no end position, "
+    "such as fabric in a breeze); no for walking, stairs, a turn or a whole-body action"
+)
+# What the plan's distance box means in a clothes ad. Read in the same three places.
+CLOTHES_AD_DISTANCES = (
+    "wide shows the piece on the person in the place, close fills the frame with the piece, and "
+    "detail fills the frame with one part of it"
+)
 
 # Follows the note before the ideas when the page sells clothes a person wears.
 CLOTHES_AD_BEFORE_IDEAS = (
@@ -61,6 +74,8 @@ CLOTHES_AD_BEFORE_IDEAS = (
     "fabric, because the video model redraws fabric that is pulled. The shop's photo of that "
     "part is what its picture is drawn from.\n"
     "- A proof: the one body movement that shows a claim, seen wide enough to read.\n"
+    "Each shot also says two things, and the plan has a box for each. Its distance: "
+    f"{CLOTHES_AD_DISTANCES}. Whether it ends on an end picture: {END_PICTURE_WHEN}.\n"
     "Every shot earns its place: the viewer sees something in it that no other shot shows. Two "
     "shots never show the same thing from the same distance. Open on the strongest look, mix the "
     "kinds, and end on the piece seen whole.\n"
@@ -82,8 +97,9 @@ CLOTHES_AD_BEFORE_IDEAS = (
     "its boxes: write 'Clothes ad' in kind and 'product shots' in story_shape. In "
     "why_it_matters, list the special things you found, and for each one where you found it (the "
     "page's words or which photo) and which it got: a close shot, a proof shot, a line, or "
-    "nothing. In proof, say for each shot its kind, its place, what it shows that no other shot "
-    "shows, and why it makes someone want the piece. Write 'product shots, thin story' in "
+    "nothing. In proof, say for each shot its kind, its place, its distance, whether it ends on "
+    "an end picture, what it shows that no other shot shows, and why it makes someone want the "
+    "piece. Write 'product shots, thin story' in "
     "buyer_moment, belief, change, sentence and two_pictures_test, and tell the shots in story, "
     "in order, with each one's place.\n"
     "The other two ideas are chosen as said above, with the clothes ad in the place of one "
@@ -162,6 +178,21 @@ DEC31_CLOTHES_AD_BEFORE_IDEAS = (
     "story. When the shop owner asked for something else, such as product shots only or no "
     "people, their words decide."
 )
+# Sent on Dec 31, 2026 and Jan 1, 2027. Kept for saved chats.
+JAN1_CLOTHES_AD_BEFORE_IDEAS = with_one_change(
+    with_one_change(
+        DEC31_CLOTHES_AD_BEFORE_IDEAS,
+        "- A close shot of one thing the eye can see, worn, while the person carries on. The "
+        "camera is close, the part fills the frame and the fabric stays still. A part",
+        "- A close shot of one thing the eye can see, worn by the person, who stands there. The "
+        "camera is close and the part fills the frame. The body under it keeps the part toward "
+        "the camera and stays in place, because the video model makes up any side the picture "
+        "does not show and redraws fabric when the body under it moves. What moves is what the "
+        "frame shows: the fabric in a breeze, something behind, the camera pushing in. A part",
+    ),
+    "Each shot is one simple movement that is already under way",
+    "Each look and each proof is one simple movement that is already under way",
+)
 DEC29_CLOTHES_AD_BEFORE_IDEAS = with_one_change(
     with_one_change(
         DEC31_CLOTHES_AD_BEFORE_IDEAS,
@@ -214,6 +245,8 @@ CLOTHES_AD_PLAN_NOTE = (
     "on where they are going or on what they are doing, off to one side of the camera, never on "
     "the clothes or the floor. Nobody turns within a shot. When the clothes carry a print, the "
     "viewer reads it in its close shot; in the other shots it stays flat and toward the camera.\n"
+    "Two boxes in every scene, each filled for every shot: distance, where "
+    f"{CLOTHES_AD_DISTANCES}; and ends_on_end_picture, {END_PICTURE_WHEN}.\n"
     "Lines: keep the idea's one or two lines, each on the shot that proves it, and a review line "
     "word for word. Every other shot stays clean. In this ad that takes the place of the general "
     "advice about a line on the first shot and about 3 to 5 lines an ad.\n"

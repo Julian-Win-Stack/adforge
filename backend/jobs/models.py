@@ -934,6 +934,13 @@ PICTURE_PLAN_CHOICES = ("on_screen", "starts_from", "start_photo", "saved_person
 PRODUCT_FRAME_CHOICES = ("product_setting", "distance")
 
 
+def distance_only_said(ends_on_end_picture: str | None, person_in_shot: bool | None) -> bool:
+    """Whether a shot's distance only tells the app how far the camera is, and its picture is not
+    drawn from it: a clothes ad's shot of a person. Only a clothes ad's shot says whether it ends
+    on an end picture (jobs/plan_checks.py:without_unasked_end_picture)."""
+    return bool(ends_on_end_picture) and bool(person_in_shot)
+
+
 # A scene's fields that are not its plan: where it stands, its progress and its checks. A
 # step's plan print leaves them out, so its own work never reads as a change of plan.
 NOT_THE_SCENES_PLAN = {
@@ -958,6 +965,8 @@ NOT_THE_SCENES_PLAN = {
     "last_shot_edit_at",
     "plan_photo_this_way",
     "owner_asked_for",
+    # Older paused steps have a fingerprint calculated before this column existed too.
+    "ends_on_end_picture",
 }
 
 
@@ -1038,7 +1047,17 @@ class Scene(models.Model):
     )
     product_setting = models.TextField(blank=True, help_text="Place and light for a product shot.")
     distance = models.CharField(
-        max_length=6, blank=True, help_text="Product shot framing: wide, close or detail."
+        max_length=6,
+        blank=True,
+        help_text="How much of the product fills the frame: wide, close or detail.",
+    )
+    ends_on_end_picture = models.CharField(
+        max_length=3,
+        blank=True,
+        default="",
+        db_default="",
+        help_text='For a clothes ad\'s shot: "yes" or "no", whether its clip is made to land on an '
+        "end picture. Blank when not said: any other ad's shot, or one planned before the box.",
     )
     photo_showing_shot = models.CharField(
         max_length=8,
@@ -1382,11 +1401,36 @@ class Scene(models.Model):
 
         return portrait(self.job, EARLIER_PRESENTER)
 
+    def drawn_frame_choices(self) -> tuple[str, ...]:
+        """Which of PRODUCT_FRAME_CHOICES the scene's picture is drawn from now."""
+        if distance_only_said(self.ends_on_end_picture, self.saved_person_in_shot):
+            return tuple(field for field in PRODUCT_FRAME_CHOICES if field != "distance")
+        return PRODUCT_FRAME_CHOICES
+
+    def keeps_footage_at_any_distance(
+        self, ends_on_end_picture: str | None, person_in_shot: bool | None
+    ) -> bool:
+        """Whether the scene, planned with these two answers, can say another distance and keep
+        its footage. One with a distance from before the box had its picture drawn from it."""
+        return distance_only_said(ends_on_end_picture, person_in_shot) and (
+            not self.distance or bool(self.ends_on_end_picture)
+        )
+
+    def said_boxes(self) -> dict[str, str]:
+        """The two boxes of a clothes ad's shot, or nothing when it has not said them."""
+        if not self.ends_on_end_picture:
+            return {}
+        return {"distance": self.distance, "ends_on_end_picture": self.ends_on_end_picture}
+
     def plan_choices(self) -> dict[str, Any]:
         """The checked form's inputs, separate from the old style's filming fields."""
         choices = {field: getattr(self, field) for field in PLAN_CHOICES} if self.on_screen else {}
         choices.update(
-            {field: value for field in PRODUCT_FRAME_CHOICES if (value := getattr(self, field))}
+            {
+                field: value
+                for field in self.drawn_frame_choices()
+                if (value := getattr(self, field))
+            }
         )
         if self.people is not None:
             from .cast import portrait_keys
@@ -1407,6 +1451,8 @@ class Scene(models.Model):
             for field in Scene._meta.concrete_fields
             if field.name not in NOT_THE_SCENES_PLAN
         }
+        if "distance" not in self.drawn_frame_choices():
+            planned["distance"] = ""
         from agents.models import PLAN_DETAIL
 
         chosen = Job.with_dropped.filter(pk=self.job_id).values_list("chosen_plan", flat=True)
@@ -1539,6 +1585,13 @@ class SceneStep(models.Model):
     )
     plan_choices = models.JSONField(
         default=dict, blank=True, help_text="The scene's plan-form choices when the step started."
+    )
+    said_boxes = models.JSONField(
+        default=dict,
+        blank=True,
+        db_default={},
+        help_text="For a clothes ad's shot, the distance and ends_on_end_picture it said when the "
+        "step started. Never decides whether the step is out of date. Empty when not said.",
     )
     broll_kind = models.CharField(
         max_length=20,
@@ -1791,6 +1844,10 @@ class SceneStep(models.Model):
             .first()
         )
 
+    def scene_choices(self) -> dict[str, Any]:
+        """The plan choices a restored scene gets back from this step."""
+        return {**self.plan_choices, **self.said_boxes}
+
     @staticmethod
     def snapshot(scene: Scene) -> dict[str, Any]:
         """What a step started for `scene` as it stands keeps of it: its line, what it shows,
@@ -1800,6 +1857,7 @@ class SceneStep(models.Model):
             "line": scene.line,
             "shows": scene.shows,
             "plan_choices": scene.plan_choices(),
+            "said_boxes": scene.said_boxes(),
             "portrait": scene.portrait_shown(),
             **{STEP_BROLL_FIELDS[field]: getattr(scene, field) for field in BROLL_FIELDS},
             **{field: getattr(scene, field) for field in CLIP_ONLY_INPUTS},
@@ -1833,8 +1891,20 @@ class SceneStep(models.Model):
         made_for = {
             f"{through}{field}": value
             for field, value in SceneStep.snapshot(scene).items()
-            if not (picture and field in CLIP_ONLY_INPUTS)
+            if field != "said_boxes" and not (picture and field in CLIP_ONLY_INPUTS)
         }
+        drawn_from = scene.drawn_frame_choices()
+        if "distance" not in drawn_from:
+            # A step made before the shot said its boxes may have drawn from a distance: that one
+            # is made for the scene only at the same distance.
+            if picture:
+                undrawn = Q(plan_choices__distance__isnull=True)
+                same = Q(plan_choices__distance=scene.distance)
+            else:
+                choices = made_for.pop(f"{through}plan_choices")
+                undrawn = Q(plan_choices=choices)
+                same = Q(plan_choices={**choices, "distance": scene.distance})
+            made_for[f"{through}id__in"] = SceneStep.objects.filter(undrawn | same).values("id")
         if picture and scene.on_screen:
             choices = made_for.pop(f"{through}plan_choices")
             made_for.update(
@@ -1843,7 +1913,7 @@ class SceneStep(models.Model):
                     for field in PICTURE_PLAN_CHOICES
                 }
             )
-            for field in PRODUCT_FRAME_CHOICES:
+            for field in drawn_from:
                 key = f"{through}plan_choices__{field}"
                 if field in choices:
                     made_for[key] = choices[field]

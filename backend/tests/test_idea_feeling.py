@@ -14,6 +14,7 @@ from jobs.clothes_ad import CLOTHES_AD, LONGER_SHOTS
 from jobs.clothes_ad_notes import CLOTHES_AD_PICK_PICTURES_NOTE, CLOTHES_AD_PLAN_NOTE
 from jobs.models import Job, PlanCard
 from jobs.picture_rules import CLOTHES_BEFORE_IDEAS
+from jobs.plan_checks import DISTANCE_BLANK, END_PICTURE_BLANK
 
 from .conftest import (
     KEEP_PAGE_TEXT,
@@ -25,6 +26,7 @@ from .conftest import (
 )
 from .test_plan_card import CARD, STORY_BOXES, _answer, _card_shown, _the_card
 from .test_plan_idea_and_purpose import a_plan
+from .test_replan import LEFT_EMPTY
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -166,7 +168,23 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
 
     sentence = "A friend opens a remembered gift without speaking and feels known by its giver."
     plan = {**a_plan(), "idea": sentence, "key_moment_face": "presenter"}
-    producer.fake_model.respond("produce", turn(calls=[("write_plan", plan)]), turn(says="Ready."))
+    # Every shot of a clothes ad says both boxes, and a kept shot can say another answer.
+    said = [
+        {**scene, "distance": distance, "ends_on_end_picture": "no"}
+        for scene, distance in zip(plan["scenes"], ("wide", "close", "wide"), strict=True)
+    ]
+    kept = [LEFT_EMPTY | {"same_as": number} for number in (1, 2, 3)]
+    kept[0] |= {"distance": "detail", "ends_on_end_picture": "yes"}
+    # One that now shows something else doesn't take over what was said about the earlier shot.
+    changed = LEFT_EMPTY | {"same_as": 1, "shows": "The giver walks to the window."}
+    producer.fake_model.respond(
+        "produce",
+        turn(calls=[("write_plan", plan)]),
+        turn(calls=[("write_plan", {**plan, "scenes": said})]),
+        turn(calls=[("write_plan", {**plan, "scenes": kept})]),
+        turn(calls=[("write_plan", {**plan, "scenes": [changed, *kept[1:]]})]),
+        turn(says="Ready."),
+    )
 
     answer = _answer(api, session_id, card["id"], choices={"plan": 0})
 
@@ -200,7 +218,20 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
     assert all(idea["special_shot"] not in accepted for idea in ideas[1:])
     assert f"{CLOTHES_AD_PICK_PICTURES_NOTE}\n{CLOTHES_AD_PLAN_NOTE}" in accepted
     assert PICK_PICTURES_NOTE not in accepted and SHOOTING_NOTE not in accepted
-    assert CLOTHES_AD_ADVICE in results_of("write_plan")[0]
+    blank, saved, revised, unsaid = results_of("write_plan")
+    assert blank.startswith("Refused: the plan has problems:")
+    # The fixture's two shots of the product alone already say their distance.
+    assert DISTANCE_BLANK.format(number=1) in blank
+    for number in (1, 2, 3):
+        assert END_PICTURE_BLANK.format(number=number) in blank
+    assert CLOTHES_AD_ADVICE in saved
+    assert "Scene 1 kept earlier scene 1 and its versions." in revised
+    assert unsaid.startswith("Refused:") and END_PICTURE_BLANK.format(number=1) in unsaid
+    assert list(job.scenes.values_list("distance", "ends_on_end_picture")) == [
+        ("detail", "yes"),
+        ("close", "no"),
+        ("wide", "no"),
+    ]
 
 
 def test_a_saved_card_without_the_new_details_still_accepts_a_pick(

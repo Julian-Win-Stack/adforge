@@ -17,6 +17,7 @@ from jobs.picture_rules import (
     BEFORE_IDEAS,
     CLOTHES_BEFORE_IDEAS,
     DEC29_CLOTHES_BEFORE_IDEAS,
+    JAN1_CLOTHES_BEFORE_IDEAS,
     OLD_CLOTHES_BEFORE_IDEAS,
     split_picture_answer,
 )
@@ -127,7 +128,13 @@ def test_a_card_made_before_the_longer_shots_gets_its_own_note_after_a_summary(
 
 
 @pytest.mark.parametrize(
-    "closing", [CLOTHES_BEFORE_IDEAS, DEC29_CLOTHES_BEFORE_IDEAS, OLD_CLOTHES_BEFORE_IDEAS]
+    "closing",
+    [
+        CLOTHES_BEFORE_IDEAS,
+        JAN1_CLOTHES_BEFORE_IDEAS,
+        DEC29_CLOTHES_BEFORE_IDEAS,
+        OLD_CLOTHES_BEFORE_IDEAS,
+    ],
 )
 def test_a_clothes_closing_new_or_saved_is_split_from_the_page_answer(closing: str) -> None:
     assert split_picture_answer(f"Page and advice.\n\n{closing}") == ("Page and advice.", closing)

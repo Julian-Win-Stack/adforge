@@ -10,6 +10,7 @@ from chat.models import Message
 from . import colours, library_items, notices, product_options
 from .assembly import FRAME_RATE
 from .cast import plan_findings
+from .clothes_ad import makes_clothes_ad
 from .library import LibraryEntry, LookFrame, OwnerPhoto, shown_as_it_is
 from .models import Job, Scene
 from .pace import (
@@ -32,6 +33,7 @@ from .plan_form import (
     ShotDistance,
     ShotPermission,
     photo_showing_shot_text,
+    restoring_archived_plan,
 )
 from .scene_paths import ScenePath, free_scene_path
 
@@ -43,6 +45,14 @@ PHOTO_THIS_WAY_BLANK = (
 PHOTO_THIS_WAY_OUTSIDE_LIBRARY = (
     "Scene {number}: library photo {photo} is not among this ad's originals, "
     'so photo_this_way is "none".'
+)
+
+# Asked of every shot of a clothes ad.
+CLOTHES_AD_BOXES = ("distance", "ends_on_end_picture")
+DISTANCE_BLANK = "Scene {number}: Choose a distance: wide, close or detail."
+END_PICTURE_BLANK = (
+    "Scene {number}: Say in ends_on_end_picture whether this shot ends on an end picture: "
+    "yes or no."
 )
 
 
@@ -87,6 +97,8 @@ def scene_fields(scene: ScenePlan, path: ScenePath) -> dict[str, Any]:
         fields["owner_asked_for"] = fields["owner_asked_for"] or ""
     if "distance" in fields:
         fields["distance"] = fields["distance"] or ""
+    if "ends_on_end_picture" in fields:
+        fields["ends_on_end_picture"] = fields["ends_on_end_picture"] or ""
     for box in ("photo_showing_shot", "photo_this_way"):
         if box in fields:
             fields[box] = photo_showing_shot_text(fields[box])
@@ -150,6 +162,42 @@ def photo_this_way_problem(scene: ScenePlan, number: int) -> str:
     ):
         return PHOTO_THIS_WAY_BLANK.format(number=number)
     return ""
+
+
+def clothes_ad_shot_problems(
+    job: Job, scenes: Sequence[ScenePlan], *, checking: Collection[int]
+) -> list[str]:
+    """Every shot drawn for a clothes ad says how far the camera is and whether it ends on an end
+    picture. Only a blank box is sent back."""
+    if restoring_archived_plan() or not makes_clothes_ad(job):
+        return []
+    problems = []
+    for number, scene in enumerate(scenes, 1):
+        if (
+            number not in checking
+            or not isinstance(scene, SceneWithPurpose)
+            or scene.on_screen == "text"
+            # The owner's own footage is shown as it was filmed.
+            or scene.owner_video is not None
+        ):
+            continue
+        if scene.distance is None:
+            problems.append(DISTANCE_BLANK.format(number=number))
+        if scene.ends_on_end_picture is None:
+            problems.append(END_PICTURE_BLANK.format(number=number))
+    return problems
+
+
+def without_unasked_end_picture[Plan: ScenePlan](job: Job, scene: Plan) -> Plan:
+    """Only a clothes ad's shot says whether it ends on an end picture, so what reads the box
+    never has to ask which ad it is in."""
+    if (
+        isinstance(scene, SceneWithPurpose)
+        and scene.ends_on_end_picture is not None
+        and (scene.on_screen == "text" or not makes_clothes_ad(job))
+    ):
+        return scene.model_copy(update={"ends_on_end_picture": None})
+    return scene
 
 
 def normalize_photo_this_way[Plan: ScenePlan](
@@ -253,7 +301,7 @@ def product_shot_problems(
         permission = ShotPermission(scene.owner_shot_permissions)
         if _new_product_only_shot(scene, number, checking, reused) is not None:
             if scene.distance is None:
-                problems.append(f"Scene {number}: Choose a distance: wide, close or detail.")
+                problems.append(DISTANCE_BLANK.format(number=number))
             plain_start = scene.start_photo in plain
             if (scene.start_photo is None or plain_start) and not scene.product_setting:
                 problems.append(

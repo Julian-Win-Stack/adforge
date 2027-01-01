@@ -19,6 +19,7 @@ from pydantic import (
 )
 
 from . import pace
+from .clothes_ad_notes import CLOTHES_AD_DISTANCES, END_PICTURE_WHEN
 
 OWNER_ASKED_FOR_BOX = (
     "The shop owner's own words asking for this shot, quoted exactly. Only when the "
@@ -45,6 +46,7 @@ type OnScreen = Literal["talking", "using", "product", "text"]
 type StartsFrom = Literal["real_photo", "drawn"]
 type Sound = Literal["speaking", "voice_over", "music"]
 type ShotDistance = Literal["wide", "close", "detail"]
+type EndsOnEndPicture = Literal["yes", "no"]
 type ProductMotion = Literal["not shown", "still", "moved"]
 
 
@@ -260,7 +262,15 @@ class ProductShotChoices(BaseModel):
     distance: ShotDistance | None = Field(
         default=None,
         description="For a product shot, wide shows it in its setting, close fills the frame with "
-        "the product, and detail fills the frame with one part. " + CLOSE_VIEW_FACT,
+        "the product, and detail fills the frame with one part. In a clothes ad, every shot says "
+        f"it, with or without a person: {CLOTHES_AD_DISTANCES}. {CLOSE_VIEW_FACT}",
+    )
+    ends_on_end_picture: EndsOnEndPicture | None = Field(
+        default=None,
+        description="Only in a clothes ad, for every shot: whether the clip is made to land on an "
+        "end picture, a picture edited from its starting picture or a closer crop of it. "
+        f"{END_PICTURE_WHEN[0].upper()}{END_PICTURE_WHEN[1:]}. Null in every other ad and for a "
+        "words-page scene.",
     )
     photo_showing_shot: PhotoShowingShot | None = Field(
         default=None,
@@ -412,6 +422,7 @@ class FreeScenePlan(ProductShotChoices):
             sound=sound,
             product_setting=self.product_setting,
             distance=self.distance,
+            ends_on_end_picture=self.ends_on_end_picture,
             photo_showing_shot=self.photo_showing_shot,
             photo_this_way=self.photo_this_way,
             owner_asked_for=self.owner_asked_for or "",

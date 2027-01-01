@@ -147,7 +147,7 @@ def test_eight_short_windows_play_exactly_as_chosen(
     job = Job.objects.get()
     job.chosen_plan = {**CLOTHES_PLAN, "length_by_owner": False}
     job.save(update_fields=["chosen_plan"])
-    shots = _two_product_views(2, 2) * 4
+    shots = [{**shot, "ends_on_end_picture": "no"} for shot in _two_product_views(2, 2) * 4]
     producer.told(
         "Plan it",
         ("write_plan", free_plan_from(plan(scenes=shots, person=None, voice=None))),

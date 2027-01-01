@@ -60,7 +60,7 @@ from jobs.library import (
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.picture_rules import ONE_PHOTO_FACT, PICTURE_FIX_FACTS
 from jobs.plan_form import LIGHT_PER_SHOT, OWNER_ASKED_FOR_BOX, restoring_archived_plan
-from jobs.scene_look import light_per_shot, setting_line, with_ad_look
+from jobs.scene_look import distance_line, light_per_shot, setting_line, with_ad_look
 
 from . import hard_list, one_agent_changes, one_agent_scenes
 from .loop import Refused
@@ -1391,7 +1391,7 @@ def _draw_one_photo(
                     else "",
                     *rest,
                     setting_line(scene),
-                    f"Shot distance: {scene.distance}." if scene.distance else "",
+                    distance_line(scene),
                     START_PHOTO_REDO_CHANGE.format(change=tool.change) if tool.change else "",
                 ],
             )

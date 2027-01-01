@@ -27,3 +27,10 @@ def setting_line(scene: Scene) -> str:
         return ""
     line = OWN_LIGHT_SETTING_LINE if light_per_shot(scene.job) else SETTING_LINE
     return line.format(setting=scene.product_setting)
+
+
+def distance_line(scene: Scene) -> str:
+    """How far the camera is, as the scene's picture request says it (empty when it doesn't)."""
+    if not scene.distance or "distance" not in scene.drawn_frame_choices():
+        return ""
+    return f"Shot distance: {scene.distance}."

@@ -4540,8 +4540,12 @@ def version_scene_row(version: Version) -> dict[str, Any]:
     if filmed is not None:
         row.update(filmed.scene_row)
     row.update(
-        {name: value for name, value in step.plan_choices.items() if name != "cast_portraits"}
+        {name: value for name, value in step.scene_choices().items() if name != "cast_portraits"}
     )
+    if made.scene is not None and made.scene.ends_on_end_picture and not step.said_boxes:
+        # Filmed before the shot said its boxes, so it goes back to not having said them.
+        row.setdefault("distance", "")
+        row["ends_on_end_picture"] = ""
     # Before whole-version restores, a try kept the talking style but not the explicit
     # kind. Older talking steps instead left their action or B-roll labels blank.
     if "kind" not in row:
