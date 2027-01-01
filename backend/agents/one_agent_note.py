@@ -8,9 +8,15 @@ from django.db.models import Q
 
 from jobs import auto_fix, cast, library_items, product_card, real_pictures, script_words, work
 from jobs.card_parts import CardParts, PartKind
+from jobs.clothes_ad import makes_longer_shots
 from jobs.library import OWNER_FOOTAGE
 from jobs.models import AgentFixTry, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
-from jobs.picture_rules import BEFORE_PICTURES_PREFIX, PEOPLE_BEFORE_PICTURES
+from jobs.picture_rules import (
+    BEFORE_PICTURES_PREFIX,
+    CLOTHES_AD_KEEP_MOVING,
+    CLOTHES_AD_STAY_IN_PLACE,
+    PEOPLE_BEFORE_PICTURES,
+)
 
 from . import reusable_media
 from .models import PLAN_DETAIL
@@ -425,6 +431,22 @@ def with_before_pictures(
     ):
         answer += f"\n\n{guidance}"
     return answer
+
+
+def end_picture_changed(scene: Scene) -> str:
+    """What a shot is told when its plan now answers differently whether it ends on an end
+    picture. The note before filming came with its starting picture, so it followed the earlier
+    answer. A shot without a current picture gets the right note with its next one."""
+    if (
+        not scene.ends_on_end_picture
+        or not is_people_shot(scene)
+        or not makes_longer_shots(scene.job)
+        or scene.current_picture() is None
+    ):
+        return ""
+    if scene.ends_on_end_picture == "yes":
+        return f"\n\nScene {scene.number} now ends on an end picture. {CLOTHES_AD_STAY_IN_PLACE}"
+    return f"\n\nScene {scene.number} does not end on an end picture. {CLOTHES_AD_KEEP_MOVING}"
 
 
 def shows_product_only(scene: Scene) -> bool:

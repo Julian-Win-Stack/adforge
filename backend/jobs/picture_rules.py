@@ -563,6 +563,11 @@ CLOTHES_AD_STAY_IN_PLACE = (
     "with show_close_frame holds the detail best. The cost is that the last half second goes "
     "nearly still."
 )
+# When the plan stops saying a shot ends on an end picture, after its starting picture was made.
+CLOTHES_AD_KEEP_MOVING = (
+    "Any earlier advice to film this shot with the person staying in place no longer applies to "
+    "it. Write one simple movement that is going from the first frame to the last at an even pace."
+)
 CLOTHES_AD_STAY_BEFORE_FILM = f"{CLOTHES_AD_PEOPLE_BEFORE_FILM}\n{CLOTHES_AD_STAY_IN_PLACE}"
 # Sent until only a shot that ends on an end picture was told to stay in place (spec #2194). A shot
 # that never said whether it does (saved before the box) still gets it.

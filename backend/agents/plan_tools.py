@@ -62,7 +62,7 @@ from jobs.plan_side_check import SideReview
 from . import free_ads, page_customer_photos, page_video_watch, plan_words
 from .loop import Refused
 from .models import PLAN_DETAIL, PLAN_SCENE_BOXES, REPLAN_GO, ToolCall
-from .one_agent_note import with_before_pictures
+from .one_agent_note import end_picture_changed, with_before_pictures
 from .plan_card import LENGTH_TARGET, OWNER_LENGTH, face_kind
 from .producer_common import (
     AdTool,
@@ -667,6 +667,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
                     self._changed.append(note)
             to_save.append(new_scene(job, offset + number, planned, checked.paths[number - 1]))
         new = Scene.objects.bulk_create(to_save)
+        new_end_picture_answers: list[int] = []
         by_position = kept | dict(zip(new_numbers, new, strict=True))
         if old:
             plan_edits.renumber(
@@ -697,6 +698,8 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 said = planned_scenes[number - 1]
                 if isinstance(said, _StoredReplannedScene) and said.ends_on_end_picture:
                     # _scenes_to_keep let through only a distance the kept footage allows.
+                    if scene.ends_on_end_picture != said.ends_on_end_picture:
+                        new_end_picture_answers.append(number)
                     scene.ends_on_end_picture = said.ends_on_end_picture
                     scene.distance = said.distance or scene.distance
                     revised_boxes.append(scene)
@@ -815,6 +818,8 @@ class _SavedPlan(_PlanTarget, PlanForm):
         result += self._words_advice
         if old:
             result += whole_ad_reminder(call, job, saving_replan=True)
+        for scene in job.scenes.filter(number__in=new_end_picture_answers).order_by("number"):
+            result += end_picture_changed(scene)
         # The saved plan and the reply belong to the same checkpoint, even if the
         # worker stops before the loop marks the call finished.
         result = with_before_pictures(

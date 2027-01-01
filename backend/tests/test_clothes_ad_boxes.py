@@ -6,15 +6,21 @@ from typing import Any
 
 import pytest
 
-from agents import plan_tools
+from adforge import file_store, tracing
+from agents import one_agent_scenes, plan_tools, tasks
+from agents.loop import ToolResult
 from agents.models import ToolCall
+from agents.producer_scenes import OneAgentEditScene
 from chat.models import Session
 from jobs import plan_checks, plan_edits, scene_look, scene_pictures, stale, work
 from jobs.clothes_ad import CLOTHES_AD, LONGER_SHOTS
 from jobs.clothes_ad_notes import END_PICTURE_WHEN
 from jobs.models import Job, ProducedItem, Scene, SceneStep
+from jobs.picture_rules import CLOTHES_AD_KEEP_MOVING, CLOTHES_AD_STAY_IN_PLACE
 from jobs.plan_form import FreeScenePlan, SceneWithPurpose, restore_archived_plan
 from jobs.scene_paths import free_scene_path
+
+from .test_free_scene_plan import free_plan
 
 CLOTHES_PLAN = {"idea": {"title": "Out the door", "story_shape": CLOTHES_AD, LONGER_SHOTS: True}}
 WEARER = {
@@ -27,21 +33,21 @@ WEARER = {
 END_PICTURE_OWED = re.escape(plan_checks.END_PICTURE_BLANK.format(number=1))
 
 
+WALK = {
+    "shows": "Mara walks past a doorway in the dress.",
+    "purpose": "Show the whole piece moving.",
+    "people": ["Mara"],
+    "seconds": 2.5,
+    "text_only": False,
+    "product_motion": "moved",
+    "photo_showing_shot": "none",
+    "photo_this_way": "none",
+    "draw_reason": "No shop photo shows this view.",
+}
+
+
 def _shot(**changes: Any) -> SceneWithPurpose:
-    return FreeScenePlan.model_validate(
-        {
-            "shows": "Mara walks past a doorway in the dress.",
-            "purpose": "Show the whole piece moving.",
-            "people": ["Mara"],
-            "seconds": 2.5,
-            "text_only": False,
-            "product_motion": "moved",
-            "photo_showing_shot": "none",
-            "photo_this_way": "none",
-            "draw_reason": "No shop photo shows this view.",
-            **changes,
-        }
-    ).for_storage()
+    return FreeScenePlan.model_validate({**WALK, **changes}).for_storage()
 
 
 def _clothes_job() -> Job:
@@ -312,3 +318,94 @@ def test_another_ads_edited_or_added_shot_keeps_no_answer(ad: Job) -> None:
 )
 def test_a_picture_request_says_the_distance_as_before(scene: Scene, told: str) -> None:
     assert scene_look.distance_line(scene) == told
+
+
+def _plan_call(job: Job, tool: str) -> ToolCall:
+    assert job.session is not None
+    return ToolCall.objects.create(
+        session=job.session,
+        job=job,
+        agent="producer",
+        tool=tool,
+        call_id=tool,
+        arguments={},
+        form_version=OneAgentEditScene.form_version,
+    )
+
+
+def _told_to_stay(answer: str) -> tuple[bool, bool]:
+    return CLOTHES_AD_STAY_IN_PLACE in answer, CLOTHES_AD_KEEP_MOVING in answer
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("before", "after", "pictured", "told"),
+    [
+        ("no", "yes", True, (True, False)),
+        ("yes", "no", True, (False, True)),
+        ("yes", "yes", True, (False, False)),
+        # Its picture is still to be made, and brings the note.
+        ("no", "yes", False, (False, False)),
+    ],
+)
+def test_an_answer_changed_after_the_picture_brings_its_own_advice(
+    ad: Job, before: str, after: str, pictured: bool, told: tuple[bool, bool]
+) -> None:
+    scene = _saved(ad, distance="wide", ends_on_end_picture=before)
+    if pictured:
+        _filmed(scene)
+    edit = OneAgentEditScene.model_validate(
+        {"scene": 1, "scene_plan": {**WALK, "distance": "wide", "ends_on_end_picture": after}}
+    )
+
+    assert _told_to_stay(edit.run(_plan_call(ad, "edit_scene"))) == told
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(("before", "after"), [("no", "yes"), ("yes", "no"), ("yes", "yes")])
+def test_a_picture_finished_after_the_answer_changed_follows_the_new_one(
+    ad: Job, monkeypatch: pytest.MonkeyPatch, before: str, after: str
+) -> None:
+    scene = _saved(ad, distance="wide", ends_on_end_picture=before)
+    row = scene.steps.create(
+        tool_call=_plan_call(ad, "draw_starting_picture"),
+        kind=SceneStep.Kind.DRAW_SCENE_PICTURE,
+        status=SceneStep.Status.RUNNING,
+        **SceneStep.snapshot(scene),
+    )
+    # Read before the edit, as the drawing step does.
+    step = SceneStep.objects.select_related("scene__job", "tool_call__session").get(pk=row.pk)
+    made = scene.produced.create(
+        job=ad, step=step, kind=ProducedItem.Kind.STARTING_PICTURE, file="start.png"
+    )
+    _edit(ad, distance="wide", ends_on_end_picture=after)
+    monkeypatch.setattr(one_agent_scenes, "result", lambda _: ToolResult("Drawn.", []))
+    assert ad.session is not None
+
+    done = tasks.StepWork(make=lambda *_: None, finished=one_agent_scenes.finished)
+    tasks._finish(step, done, made, ad.session, tracing.Traced())
+
+    row.refresh_from_db()
+    assert (CLOTHES_AD_STAY_IN_PLACE in row.result) is (after == "yes")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("before", "after", "told"),
+    [("no", "yes", (True, False)), ("yes", "no", (False, True)), ("yes", "yes", (False, False))],
+)
+def test_a_replan_that_changes_a_kept_shots_answer_brings_its_own_advice(
+    ad: Job, before: str, after: str, told: tuple[bool, bool]
+) -> None:
+    _filmed(_saved(ad, distance="wide", ends_on_end_picture=before))
+    ad.product.page_html_key = file_store.save("dress.html", b"<title>Dress</title>")
+    ad.product.save(update_fields=["page_html_key"])
+    kept = {**WALK, "same_as": 1, "distance": "wide", "ends_on_end_picture": after}
+    replan = plan_tools.OneAgentWritePlan.model_validate(
+        free_plan(kept, product_option=None, product_colour="", product_photos=[], cast=[WEARER])
+    )
+
+    answer = replan.run(_plan_call(ad, "write_plan"))
+
+    assert "Scene 1 kept earlier scene 1" in answer
+    assert _told_to_stay(answer) == told

@@ -227,7 +227,10 @@ def test_only_a_shot_that_ends_on_an_end_picture_is_told_to_stay_in_place(
 def test_other_ads_and_older_clothes_ads_keep_their_own_film_words(
     fields: dict[str, Any], older_closing: str, closing: str
 ) -> None:
-    assert _before_filming(OLDER_CLOTHES, **fields) == older_closing
+    # Older clothes ads are asked for the box too, and never had the stay-in-place advice.
+    for box in ("", "no", "yes"):
+        told = _before_filming(OLDER_CLOTHES, ends_on_end_picture=box, **fields)
+        assert told == older_closing
     assert _before_filming(TRY_ON, **fields) == closing
     assert _before_filming(STORY, **fields) == closing
 

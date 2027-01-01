@@ -52,7 +52,7 @@ from . import (
 )
 from .loop import Refused
 from .models import ToolCall
-from .one_agent_note import with_before_pictures
+from .one_agent_note import end_picture_changed, with_before_pictures
 from .producer_common import (
     AdTool,
     _a_checked_scene,
@@ -325,6 +325,9 @@ def _run_form_edit(
             if changed.code_changes:
                 result += "\nCode changed: " + " ".join(changed.code_changes)
             result += advice(changed.warnings)
+            for number, fields in changed.changed.items():
+                if "ends_on_end_picture" in fields:
+                    result += end_picture_changed(job.scenes.get(number=number))
             if planned_scene is not None:
                 planned = (
                     (planned_scene,)

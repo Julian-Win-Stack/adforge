@@ -750,7 +750,9 @@ the pictured action with small movements, the eyes resting on what the hands do
 For a clothes ad that guidance asks for one simple movement at an even pace from the first frame
 to the last, with no second action and the head up, because the edit keeps only 1.5 to 3 seconds
 of the clip (`CLOTHES_AD_PEOPLE_BEFORE_FILM`, `CLOTHES_AD_PEOPLE_FILM_FACT`). Only a shot whose plan says it ends
-on an end picture is also told to keep the person in place (`CLOTHES_AD_STAY_IN_PLACE`).
+on an end picture is also told to keep the person in place (`CLOTHES_AD_STAY_IN_PLACE`). A shot saved
+before the plan asked that keeps the earlier note, which has the advice in it. When an edit or a
+replan changes the answer after the picture is made, that tool's answer says what now applies.
 Before making pictures, a plan, re-plan, scene edit or addition that makes people shots new
 ends its answer by naming those scenes and explaining how to draw people caught mid-action
 (`PEOPLE_BEFORE_PICTURES`).
