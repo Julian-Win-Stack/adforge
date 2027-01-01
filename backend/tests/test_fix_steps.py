@@ -11,11 +11,13 @@ from agents.fix_steps import (
     ALL_TAKEN,
     DISTANCE_KEPT,
     DRAW_AT_REST,
+    DRAW_CLOSER,
     FAILED,
     FIX_STEPS,
     NOT_TRIED,
     PASSED,
     PICTURE_FIRST,
+    PICTURE_FOR_STEP,
     PLANNED,
     STEP_WORDS,
     TRIED,
@@ -140,6 +142,13 @@ def test_a_close_shot_whose_product_failed_gets_the_steps_in_order(ad: Job, dist
     assert NEXT[1] in told
     places = [FIX_STEPS.lower().index(words) for words in STEP_WORDS.values()]
     assert places == sorted(places)
+
+
+def test_the_steps_say_with_each_one_what_it_needs_of_the_starting_picture() -> None:
+    lines = FIX_STEPS.splitlines()
+    for number, words in STEP_WORDS.items():
+        line = next(line for line in lines if line.startswith(f"{number}. "))
+        assert words in line.lower() and PICTURE_FOR_STEP[number] in line
 
 
 @pytest.mark.parametrize(
@@ -350,14 +359,50 @@ def test_a_picture_drawn_from_its_distance_before_the_box_keeps_it(ad: Job) -> N
     scene = _saved(ad, distance="wide")
     picture = _pictured(scene)
     fix_steps.tick(scene, 2, picture=picture)
-    assert DISTANCE_KEPT.format(scene=1) in fix_steps.tick(scene, 3, picture=picture)
+    answer = fix_steps.tick(scene, 3, picture=picture)
+    assert DRAW_CLOSER.format(scene=1) in answer and DISTANCE_KEPT.format(scene=1) in answer
     assert scene.distance == "wide" and scene.current_picture() == picture
+
+
+@pytest.mark.parametrize(
+    ("drawn", "step", "told"),
+    [("wide", 3, True), ("close", 3, False), ("detail", 3, False)]
+    + [("wide", 1, False), ("wide", 2, False)],
+)
+def test_zooming_in_on_a_picture_not_drawn_close_is_told_to_draw_a_closer_one(
+    ad: Job, drawn: str, step: int, told: bool
+) -> None:
+    scene = _saved(ad, distance=drawn, ends_on_end_picture="yes")
+    picture = _pictured(scene)
+    answer = fix_steps.tick(scene, step, picture=picture)
+    assert (DRAW_CLOSER.format(scene=1) in answer) is told
+    # The tick made the shot close, but the same picture is still not a close one.
+    assert (DRAW_CLOSER.format(scene=1) in fix_steps.tick(scene, step, picture=picture)) is told
+
+
+def test_a_picture_drawn_after_the_shot_became_close_is_a_close_one(ad: Job) -> None:
+    scene = _saved(ad, distance="wide", ends_on_end_picture="yes")
+    fix_steps.tick(scene, 3, picture=_pictured(scene))
+    assert DRAW_CLOSER.format(scene=1) not in fix_steps.tick(scene, 3, picture=_pictured(scene))
+
+
+@pytest.mark.parametrize(("drawn", "told"), [("wide", True), ("close", False)])
+def test_a_reused_picture_is_as_close_as_it_was_drawn(ad: Job, drawn: str, told: bool) -> None:
+    """Not as close as the scene that takes it over."""
+    scene = _saved(ad, distance=drawn, ends_on_end_picture="yes")
+    source = _pictured(scene)
+    scene.distance = "close" if drawn == "wide" else "wide"
+    reused = _pictured(scene)
+    assert reused.step is not None
+    reused.step.made_from = source
+    answer = fix_steps.tick(scene, 3, picture=reused)
+    assert (DRAW_CLOSER.format(scene=1) in answer) is told
 
 
 def test_another_ad_ignores_a_ticked_step(ad: Job) -> None:
     ad.chosen_plan = {"idea": {"title": "A gift"}}
     scene = _saved(ad, distance="wide")
-    assert fix_steps.tick(scene, 2) == ""
+    assert fix_steps.tick(scene, 2) == "" == fix_steps.tick(scene, 3, picture=_pictured(scene))
     scene.refresh_from_db()
     assert (scene.distance, scene.ends_on_end_picture) == ("wide", "")
 
@@ -375,8 +420,13 @@ def _pictured(scene: Scene) -> ProducedItem:
         status=SceneStep.Status.FINISHED,
         **SceneStep.snapshot(scene),
     )
+    kind = ProducedItem.Kind.STARTING_PICTURE
     return scene.produced.create(
-        job=scene.job, step=drawn, kind=ProducedItem.Kind.STARTING_PICTURE, file="start.png"
+        job=scene.job,
+        step=drawn,
+        kind=kind,
+        file="start.png",
+        version=scene.produced.filter(kind=kind).count() + 1,
     )
 
 
@@ -411,6 +461,18 @@ def test_a_ticked_take_is_filmed_and_its_answer_holds_what_it_is_told(
     assert run.scene_edits == changed
     assert (DRAW_AT_REST.format(scene=1) in answer) is told
     assert (CLOTHES_AD_STAY_IN_PLACE in answer) is told
+
+
+def test_a_zoom_in_from_a_wide_picture_is_filmed_and_told_to_draw_a_closer_one(ad: Job) -> None:
+    scene = _saved(ad, distance="wide", ends_on_end_picture="yes")
+    _take(scene)
+    AgentFix.objects.get().scene_runs.create(number=1, clips=1)
+    _pictured(scene)
+    boxes = {"description": "Live-action close shot.", "sounds": "Wind", "fix_step": 3}
+    call = _film_call(scene, **boxes)
+    answer = FilmScene.model_validate({"scene": 1, **boxes}).run(call)
+    assert scene.steps.filter(status=SceneStep.Status.RUNNING, tool_call=call).exists()
+    assert DRAW_CLOSER.format(scene=1) in answer
 
 
 def test_a_take_finishing_after_the_distance_changed_goes_by_the_new_one(ad: Job) -> None:
