@@ -130,6 +130,14 @@ class OwnerNotesProvider:
             return None
         if request.purpose == "check_clip_pass_through":
             return {"answer": "no", "seconds": [], "what": "(video faked: not judged)"}
+        if request.purpose == "check_clip_turn":
+            return {
+                "faces_in_the_pictures": "(video faked: not judged)",
+                "faces_in_the_clip": "(video faked: not judged)",
+                "answer": "no",
+                "second": None,
+                "what": "(video faked: not judged)",
+            }
         if request.purpose == "check_clip_references":
             return {
                 "references_show": "Recorded replay references.",

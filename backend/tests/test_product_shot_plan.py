@@ -7,6 +7,7 @@ from rest_framework.test import APIClient
 
 from agents.models import ToolCall
 from agents.one_agent_filming import DEFAULT_PRODUCT_MOVEMENT
+from agents.scene_prompts import VISIBLE_EVENT
 from gateway.fake import FakeModel, turn
 from jobs import plan_edits
 from jobs.library import library_of
@@ -251,6 +252,25 @@ def test_a_product_clip_fills_blank_movement_for_a_pinned_frame(
     producer.steps.run_next()
     [sent] = handoffs("make_broll_clip")
     assert DEFAULT_PRODUCT_MOVEMENT in sent["prompt"]
+
+    # A hand in the shot may be what moves: no default, and no refusal.
+    job = Job.objects.get()
+    assert job.chosen_plan is not None
+    job.chosen_plan["plan_detail"]["scenes"][0]["hands"] = "A hand rests on the table."
+    job.save(update_fields=["chosen_plan"])
+    for movement in ("A hand raises the mug.", ""):
+        producer.told(
+            "Film it with the hand moving.",
+            film(product_movement=movement, move="push in", close_frame=preview.pk),
+            "Filming again.",
+        )
+        assert results_of("film")[-1].startswith("Started filming")
+        saved = ToolCall.objects.filter(tool="film", answer="made").latest("pk")
+        assert saved.arguments["product_movement"] == movement
+        producer.steps.run_next()
+    _, moved, blank = [each["prompt"] for each in handoffs("make_broll_clip")]
+    assert f"{VISIBLE_EVENT}: A hand raises the mug." in moved
+    assert DEFAULT_PRODUCT_MOVEMENT not in blank
 
 
 def test_repeating_the_same_photo_and_distance_is_advice(

@@ -48,3 +48,16 @@ Every first clip and remake now uses PRODUCT and PASS_THROUGH alone, with no old
 The scene agent still sees the new clip's frames and the judge's words and decides whether
 the note is done. Stored fix-check verdicts remain readable and copyable but never fail a
 new or resumed try. Revisit only if an owner-note eval supplies graded unmade changes.
+
+## A turn to an unseen side is a flag, not a verdict (Dec 31 2026)
+
+A third question, TURN, is asked beside the two on every clip, for every product: did the product,
+or the body wearing or holding it, turn to a side the video model's own pictures don't show, and at
+which second is that first clear? The video model makes such a side up, so the product there can be
+wrong, and it can also be fine. So a yes changes no verdict. The Producer gets the second, what
+turned and one enlarged picture, and decides: keep the clip, keep the seconds before the turn, or
+film again with a changed action. Julian chose this over a fail so that the question's mistakes
+don't need edge cases in code. An unanswered question leaves no flag and no notice.
+
+It asks for the first clear second because, asked for the clearest, it named the clip's last frame.
+It sees the 5-frames-a-second pictures: at 10 it gave the same answers for twice the cost.

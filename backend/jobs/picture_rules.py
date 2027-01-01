@@ -5,6 +5,7 @@ import re
 from .clothes_ad_notes import (
     CLOTHES_AD_BEFORE_IDEAS,
     DEC29_CLOTHES_AD_BEFORE_IDEAS,
+    DEC31_CLOTHES_AD_BEFORE_IDEAS,
     with_one_change,
 )
 from .try_on_notes import TRY_ON_BEFORE_IDEAS
@@ -352,12 +353,15 @@ BEFORE_IDEAS = (
 )
 # In place of BEFORE_IDEAS when the page sells clothes a person wears.
 CLOTHES_BEFORE_IDEAS = f"{BEFORE_IDEAS}\n{CLOTHES_AD_BEFORE_IDEAS}"
+# Sent until the close shot kept the body under the detail in place. Kept for saved chats.
+DEC31_CLOTHES_BEFORE_IDEAS = f"{BEFORE_IDEAS}\n{DEC31_CLOTHES_AD_BEFORE_IDEAS}"
 # Sent until the clothes ad's shots got longer. Kept for saved chats.
 DEC29_CLOTHES_BEFORE_IDEAS = f"{BEFORE_IDEAS}\n{DEC29_CLOTHES_AD_BEFORE_IDEAS}"
 # Sent until the clothes ad took the try-on's place. Kept for saved chats, so a change to
 # BEFORE_IDEAS first keeps the old text of each clothes closing here.
 OLD_CLOTHES_BEFORE_IDEAS = f"{BEFORE_IDEAS}\n{TRY_ON_BEFORE_IDEAS}"
 OLD_BEFORE_IDEAS_ALL = (
+    DEC31_CLOTHES_BEFORE_IDEAS,
     DEC29_CLOTHES_BEFORE_IDEAS,
     OLD_CLOTHES_BEFORE_IDEAS,
     PARTS_BEFORE_IDEAS,
@@ -401,6 +405,19 @@ SIDE_RULE = (
     "as photographed can be shown in a new situation, such as in a hand or on a table."
 )
 BEFORE_FILM_FACT = (
+    "Before you write this scene's film request. The video model knows the product only from "
+    "this starting picture, and from the end picture when you make one. Anything the product "
+    "does or shows that the picture does not show, such as a part opened or another side turned "
+    "to the camera, is invented by the video model, and describing it in words does not make it "
+    "right. So write actions this picture can carry. For anything else, first make a starting "
+    "picture that shows it, from a photo that shows it. Say in the request which way the "
+    "product faces and that it stays facing that way, unless an end picture shows it turned: a "
+    "product the request says nothing about can turn by itself. When the clip ends on an end "
+    "picture or a close frame, choose movement that has no end position, such as something "
+    "swaying in a breeze, so nothing has to land."
+)
+# Sent until Dec 31, 2026. Kept for saved chats.
+DEC31_BEFORE_FILM_FACT = (
     "Before you write this scene's film request. The video model knows the product only from "
     "this starting picture, and from the end picture when you make one. Anything the product "
     "does or shows that the picture does not show, such as a part opened or another side turned "
@@ -456,6 +473,38 @@ PEOPLE_BEFORE_FILM = (
     "A person is in this shot. The video model fills time that has no action in it with a "
     "posed smile or a look at the lens. So the actions open with the person already doing "
     "what the picture shows, and carry on. Fill the clip's seconds with small real movements "
+    "in time order (a hand pushing hair back, reaching for the next thing). In every shot with "
+    "a person something besides the camera visibly moves, because a camera move alone looks like "
+    "a zoom into a photo. Hair, hands and wind in the clothes show on film; breathing and slowly "
+    "drifting light do not. Beyond using the product, keep that movement off it, because the "
+    "video model redraws a product that moves. The eyes rest on what the hands are doing and go "
+    "somewhere new only when the body does (she looks where she is about to walk): the video "
+    "model plays a change of look as a turn of the head, so a look written at each beat comes "
+    "out as someone looking left and right. Describe the steps of the action. When the plan has "
+    "someone do a thing because of the change in this shot, write that action step by step so it "
+    "fills the seconds, and give a second person or an animal in it something to do as well. "
+    "What the eyes are on is inside the frame: a reflection in a mirror the camera faces, or the "
+    "path ahead while the camera backs away along it, is a look at the lens. "
+    "Leave face and feeling "
+    'words out: the feeling shows through what the person does ("lets out a breath after the '
+    'last knot", not "relieved"). Words the video model turns into acting, each with what '
+    'works in its place: "holds up", "presents", "shows" the product become a sales '
+    'pose, so write an action that uses it; "smiles", "happy", "satisfied" become a '
+    "fixed smile, so write a reaction to something that happens (laughs when the dog jumps "
+    'up); "looks at the camera", "turns to the camera" break the moment, so give a target '
+    'in the scene; "stops short", "hesitates", "notices", '
+    '"glances around", "searches" become mime, so write the thing that gets done; '
+    '"watching", "waiting", "admiring" freeze, so write a visible '
+    "movement (leans in, shades their eyes). The camera does the showing: a slow move toward "
+    "the product, or an angle that keeps it in view while the person carries on. When the "
+    "shop owner asks for a bigger reaction, a look to the camera or a gesture, their words "
+    "decide."
+)
+# Sent from spec #2121 until Dec 31, 2026. Kept for saved chats.
+DEC31_PEOPLE_BEFORE_FILM = (
+    "A person is in this shot. The video model fills time that has no action in it with a "
+    "posed smile or a look at the lens. So the actions open with the person already doing "
+    "what the picture shows, and carry on. Fill the clip's seconds with small real movements "
     "in time order (a breath, a shift of weight, a hand pushing hair back, "
     "reaching for the next thing). The eyes rest on what the hands are doing and go somewhere "
     "new only when the body does (she looks where she is about to walk): the video model plays "
@@ -482,7 +531,30 @@ PEOPLE_BEFORE_FILM = (
 )
 # Before each film request of a clothes ad, whose edit keeps only a part of the clip.
 CLOTHES_AD_PEOPLE_BEFORE_FILM = with_one_change(
-    PEOPLE_BEFORE_FILM,
+    with_one_change(
+        PEOPLE_BEFORE_FILM,
+        "Beyond using the product, keep that movement off it, because the video model redraws a "
+        "product that moves.",
+        "Wind may move the clothes. In a close shot the body under the detail stays still, because "
+        "the video model redraws fabric when the body under it moves.",
+    ),
+    "Fill the clip's seconds with small real movements in time order (a hand pushing hair back, "
+    "reaching for the next thing).",
+    "In this ad the edit keeps only the best 1.5 to 3 seconds of the clip, so write one simple "
+    "movement that is going from the first frame to the last at an even pace, with no start, no "
+    "stop and no second action. The head stays up and the eyes stay on where the person is "
+    "heading. A close shot of a detail is filmed another way: the person stands there, and the "
+    "body under the detail stays in place, because the video model finishes a movement it finds "
+    "half done, such as a foot already off the ground, as a step or a turn. Its request says "
+    "which way the person stands, that the feet stay exactly where they are and that the body "
+    "under the detail faces the "
+    "camera the whole time. Then it says what moves: the fabric in a steady breeze from the "
+    "first frame to the last, something behind out of focus, the camera pushing in slowly. The "
+    "detail holds best with a push in to a close frame previewed with show_close_frame. The "
+    "cost is that the last half second goes nearly still.",
+)
+DEC31_CLOTHES_AD_PEOPLE_BEFORE_FILM = with_one_change(
+    DEC31_PEOPLE_BEFORE_FILM,
     "Fill the clip's seconds with small real movements in time order (a breath, a shift of "
     "weight, a hand pushing hair back, reaching for the next thing).",
     "In this ad the edit keeps only the best 1.5 to 3 seconds of the clip, so write one simple "
@@ -492,22 +564,33 @@ CLOTHES_AD_PEOPLE_BEFORE_FILM = with_one_change(
 )
 # Sent for an ad whose idea was saved before the clothes ad's shots got longer.
 DEC29_CLOTHES_AD_PEOPLE_BEFORE_FILM = with_one_change(
-    CLOTHES_AD_PEOPLE_BEFORE_FILM,
+    DEC31_CLOTHES_AD_PEOPLE_BEFORE_FILM,
     "the best 1.5 to 3 seconds of the clip,",
     "the best 1 to 2.5 seconds of the clip,",
 )
 # One block (single line break), so split_picture_answer sees one closing.
 PEOPLE_FILM_FACT = f"{BEFORE_FILM_FACT}\n{PEOPLE_BEFORE_FILM}"
 CLOTHES_AD_PEOPLE_FILM_FACT = f"{BEFORE_FILM_FACT}\n{CLOTHES_AD_PEOPLE_BEFORE_FILM}"
-DEC29_CLOTHES_AD_PEOPLE_FILM_FACT = f"{BEFORE_FILM_FACT}\n{DEC29_CLOTHES_AD_PEOPLE_BEFORE_FILM}"
-DEC25_PEOPLE_FILM_FACT = f"{BEFORE_FILM_FACT}\n{DEC25_PEOPLE_BEFORE_FILM}"
-DEC24_PEOPLE_FILM_FACT = f"{BEFORE_FILM_FACT}\n{DEC24_PEOPLE_BEFORE_FILM}"
+DEC31_PEOPLE_FILM_FACT = f"{DEC31_BEFORE_FILM_FACT}\n{DEC31_PEOPLE_BEFORE_FILM}"
+DEC31_CLOTHES_AD_PEOPLE_FILM_FACT = (
+    f"{DEC31_BEFORE_FILM_FACT}\n{DEC31_CLOTHES_AD_PEOPLE_BEFORE_FILM}"
+)
+DEC29_CLOTHES_AD_PEOPLE_FILM_FACT = (
+    f"{DEC31_BEFORE_FILM_FACT}\n{DEC29_CLOTHES_AD_PEOPLE_BEFORE_FILM}"
+)
+DEC25_PEOPLE_FILM_FACT = f"{DEC31_BEFORE_FILM_FACT}\n{DEC25_PEOPLE_BEFORE_FILM}"
+DEC24_PEOPLE_FILM_FACT = f"{DEC31_BEFORE_FILM_FACT}\n{DEC24_PEOPLE_BEFORE_FILM}"
 FILM_CLOSINGS = (
     BEFORE_FILM_FACT,
     PEOPLE_FILM_FACT,
     PEOPLE_BEFORE_FILM,
     CLOTHES_AD_PEOPLE_FILM_FACT,
     CLOTHES_AD_PEOPLE_BEFORE_FILM,
+    DEC31_BEFORE_FILM_FACT,
+    DEC31_PEOPLE_FILM_FACT,
+    DEC31_PEOPLE_BEFORE_FILM,
+    DEC31_CLOTHES_AD_PEOPLE_FILM_FACT,
+    DEC31_CLOTHES_AD_PEOPLE_BEFORE_FILM,
     DEC29_CLOTHES_AD_PEOPLE_FILM_FACT,
     DEC29_CLOTHES_AD_PEOPLE_BEFORE_FILM,
     DEC25_PEOPLE_FILM_FACT,

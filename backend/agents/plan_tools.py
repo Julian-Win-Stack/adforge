@@ -825,7 +825,11 @@ CLOTHES_AD_ADVICE = (
     "wear with the piece can change: describe those once, in plain words, and repeat the same "
     "words in every picture request. In each request say what the person is in the middle of "
     "doing and where they are heading, with the head up and the eyes on that, off to one side of "
-    "the camera."
+    "the camera. A close shot of a detail is the exception, also to the advice on drawing a "
+    "person in the middle of an action: say that the person stands there, both feet flat on the "
+    "ground when they show, with the body under the detail facing the camera. There a still body "
+    "facing front is what the shot needs. The video model finishes what a picture starts, so one "
+    "drawn in the middle of a step turns the detail away."
 )
 
 

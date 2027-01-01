@@ -8,7 +8,7 @@ This playbook gives advice. A line that code checks says so.
 - Draw the starting picture so it sets up that action.
 - Say what each hand in the frame is doing and whose it is.
 - Use shop photos for the parts, fit and styling you show.
-- A blink, breath or shift of weight can keep a person from looking frozen.
+- A hand pushing hair back, reaching for the next thing or wind in the hair and clothes can keep a person from looking frozen. A blink or a breath barely shows on film.
 
 ## Directing people
 

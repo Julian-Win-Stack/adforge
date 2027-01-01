@@ -65,6 +65,7 @@ def test_an_owner_note_remake_passes_on_the_clip_judge_alone(
         "check_clip_references",
         "check_clip_product",
         "check_clip_pass_through",
+        "check_clip_turn",
     }
     for request in judges:
         assert not old_keys.intersection(image.key for image in request.images)

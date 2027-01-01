@@ -1015,11 +1015,11 @@ def test_the_note_before_the_ideas_asks_what_is_missed_and_why_to_buy_before_the
 
 
 def test_the_people_note_before_filming_writes_the_action_after_the_change() -> None:
-    from jobs.picture_rules import DEC25_PEOPLE_BEFORE_FILM, PEOPLE_BEFORE_FILM
+    from jobs.picture_rules import DEC25_PEOPLE_BEFORE_FILM, DEC31_PEOPLE_BEFORE_FILM
 
     comes_after = "Describe the steps of the action. "
     assert DEC25_PEOPLE_BEFORE_FILM.count(comes_after) == 1
-    assert PEOPLE_BEFORE_FILM == DEC25_PEOPLE_BEFORE_FILM.replace(
+    assert DEC31_PEOPLE_BEFORE_FILM == DEC25_PEOPLE_BEFORE_FILM.replace(
         comes_after,
         f"{comes_after}When the plan has someone do a thing because of the change in this shot, "
         "write that action step by step so it fills the seconds, and give a second person or an "
@@ -1027,6 +1027,36 @@ def test_the_people_note_before_filming_writes_the_action_after_the_change() -> 
         "reflection in a mirror the camera faces, or the path ahead while the camera backs away "
         "along it, is a look at the lens. ",
     )
+
+
+# Julian's go for all of it, Dec 31 2026: the product turned to a side no picture showed, and a
+# clip where only the camera moves looks like a photo.
+def test_before_filming_the_product_faces_one_way_and_the_person_looks_alive() -> None:
+    from jobs import picture_rules
+
+    assert (
+        f"{picture_rules.DEC31_BEFORE_FILM_FACT} Say in the request which way the product faces "
+        "and that it stays facing that way, unless an end picture shows it turned: a product the "
+        "request says nothing about can turn by itself. When the clip ends on an end picture or a "
+        "close frame, choose movement that has no end position, such as something swaying in a "
+        "breeze, so nothing has to land."
+    ) == picture_rules.BEFORE_FILM_FACT
+    before = "(a breath, a shift of weight, a hand pushing hair back, reaching for the next thing)."
+    assert picture_rules.DEC31_PEOPLE_BEFORE_FILM.count(before) == 1
+    assert (
+        picture_rules.DEC31_PEOPLE_BEFORE_FILM.replace(
+            before, f"(a hand pushing hair back, reaching for the next thing). {ALIVE}"
+        )
+        == picture_rules.PEOPLE_BEFORE_FILM
+    )
+
+
+ALIVE = (
+    "In every shot with a person something besides the camera visibly moves, because a camera "
+    "move alone looks like a zoom into a photo. Hair, hands and wind in the clothes show on "
+    "film; breathing and slowly drifting light do not. Beyond using the product, keep that "
+    "movement off it, because the video model redraws a product that moves."
+)
 
 
 def _handed_over(idea_boxes: dict[str, str], shot_boxes: dict[str, str]) -> str:
@@ -1304,7 +1334,8 @@ def test_the_three_try_on_notes_match_the_words_julian_judged() -> None:
 
 
 # Julian judged the clothes ad's words on 5 real ads beside their try-ons, Dec 29 2026 (spec
-# #2160): the new way won on at least 4 of the 5 products. The longer shots are his of Dec 30.
+# #2160): the new way won on at least 4 of the 5 products. The longer shots are his of Dec 30,
+# the close shot with the body in place his of Dec 31.
 def test_the_clothes_ad_notes_match_the_words_julian_judged() -> None:
     from agents.plan_card import A_CLOTHES_AD
     from agents.plan_tools import CLOTHES_AD_ADVICE
@@ -1355,17 +1386,22 @@ def test_the_clothes_ad_notes_match_the_words_julian_judged() -> None:
         "clothes on that person in that shot's place. Each shot is one of three kinds:\n"
         "- A look: the whole piece on the person as they move through the place, full length or "
         "from the knees up. The first shot is a look and the last is a look.\n"
-        "- A close shot of one thing the eye can see, worn, while the person carries on. The "
-        "camera is close, the part fills the frame and the fabric stays still. A part a hand "
-        "uses is used once, such as a hand sliding into the hidden pocket. Hands never pull or "
+        "- A close shot of one thing the eye can see, worn by the person, who stands there. The "
+        "camera is close and the part fills the frame. The body under it keeps the part toward "
+        "the camera and stays in place, because the video model makes up any side the picture "
+        "does not show and redraws fabric when the body under it moves. What moves is what the "
+        "frame shows: the fabric in a breeze, something behind, the camera pushing in. A part a "
+        "hand uses is used once, such as a hand sliding into the hidden pocket. Hands never "
+        "pull or "
         "stretch the fabric, because the video model redraws fabric that is pulled. The shop's "
         "photo of that part is what its picture is drawn from.\n"
         "- A proof: the one body movement that shows a claim, seen wide enough to read.\n"
         "Every shot earns its place: the viewer sees something in it that no other shot shows. "
         "Two shots never show the same thing from the same distance. Open on the strongest "
         "look, mix the kinds, and end on the piece seen whole.\n"
-        "Each shot is one simple movement that is already under way in its first frame and "
-        "still going in its last: walking, taking the stairs, pushing a door open, swinging a "
+        "Each look and each proof is one simple movement that is already under way in its first "
+        "frame and still going in its last: walking, taking the stairs, pushing a door open, "
+        "swinging a "
         "leg over a bike. Nothing has to start or finish inside a shot, because the edit keeps "
         "the best 1.5 to 3 seconds of each clip. The person is alive in it: head up, eyes on where "
         "they are going or on what they are doing, never down at the clothes or the floor. "
@@ -1408,12 +1444,23 @@ def test_the_clothes_ad_notes_match_the_words_julian_judged() -> None:
         "every shot in it, so the pictures of one place match. Plan each look at 2.5 "
         "seconds and each close shot or proof at 1.5 to 2: the video model's shortest clip is 3 "
         "seconds, and at the edit you keep 2 to 3 seconds of a look's clip and 1.5 to 2 of a "
-        "close shot's or a proof's, and cut on the beat. So each shot's action is one simple "
-        "movement already under way in the first frame and still going at the end, with nothing "
+        "close shot's or a proof's, and cut on the beat. So the action of a look or a proof is one "
+        "simple movement already under way in the first frame and still going at the end, with "
+        "nothing "
         "that has to start or finish. In a look, the person is as tall as the frame allows and "
-        "moves through the place. In a close shot, the camera is close on the one part, the part "
-        "fills the frame, the fabric stays still and the person carries on. In a proof, the body "
-        "does the one movement that shows the claim, seen wide enough to read. The person's head "
+        "moves through the place. In a proof, the body does the one movement that shows the claim, "
+        "seen wide enough to read. In a close shot, the camera is close on the one part and the "
+        "part fills the frame. The person stands there and is not in the middle of an action: the "
+        "body under the part faces the camera and stays in place. The video model makes up any "
+        "side the picture does not show, redraws fabric when the body under it moves, and finishes "
+        "a movement it finds half done, "
+        "such as a foot already off the ground, as a step or a turn. What moves is what the "
+        "frame shows: the fabric in a breeze, something behind, the "
+        "camera pushing in. For a close shot this takes the place of the advice to give a person "
+        "something they are in the middle of doing. The detail holds best when the clip ends on a "
+        "closer crop of its own starting picture: preview it with show_close_frame and film a push "
+        "in. The cost is that the last half second goes nearly still and someone crossing behind "
+        "may never come out the other side. In every shot that shows the face, the person's head "
         "is up and their eyes are on where they are going or on what they are doing, off to one "
         "side of the camera, never on the clothes or the floor. Nobody turns within a shot. When "
         "the clothes carry a print, the viewer reads it in its close shot; in the other shots it "
@@ -1440,7 +1487,13 @@ def test_the_clothes_ad_notes_match_the_words_julian_judged() -> None:
         "they wear with the piece can change: describe those once, in plain words, and repeat the "
         "same words in every picture request. In each request say what the person is in the middle "
         "of doing and where they are heading, with the head up and the eyes on that, off to one "
-        "side of the camera."
+        "side of the camera. A close shot of a detail is the exception, also to the advice on "
+        "drawing a person in the middle of an action: say that the person stands there, both feet "
+        "flat on the ground when they show, with the body under the detail facing the camera. "
+        "There "
+        "a still body facing front is what the shot needs. The video model finishes what a "
+        "picture starts, so one drawn in the middle of a step turns "
+        "the detail away."
     )
 
 
@@ -1471,8 +1524,8 @@ def test_the_clothes_ad_changes_one_passage_of_each_people_note() -> None:
         general_action, CLOTHES_AD_ACTION
     )
     general_seconds = (
-        "Fill the clip's seconds with small real movements in time order (a breath, a shift of "
-        "weight, a hand pushing hair back, reaching for the next thing)."
+        "Fill the clip's seconds with small real movements in time order (a hand pushing hair "
+        "back, reaching for the next thing)."
     )
     assert PEOPLE_BEFORE_FILM.count(general_seconds) == 1
     assert CLOTHES_AD_PEOPLE_BEFORE_FILM == PEOPLE_BEFORE_FILM.replace(
@@ -1480,7 +1533,20 @@ def test_the_clothes_ad_changes_one_passage_of_each_people_note() -> None:
         "In this ad the edit keeps only the best 1.5 to 3 seconds of the clip, so write one simple "
         "movement that is going from the first frame to the last at an even pace, with no start, "
         "no stop and no second action. The head stays up and the eyes stay on where the person is "
-        "heading.",
+        "heading. A close shot of a detail is filmed another way: the person stands there, and the "
+        "body under the detail stays in place, because the video model finishes a movement it "
+        "finds half done, such as a foot already off the ground, as a step or a turn. Its "
+        "request says which way the person stands, that "
+        "the feet stay exactly where they are and that the body under the detail faces the camera "
+        "the whole time. Then it says what moves: the fabric in a steady breeze from the first "
+        "frame to the last, something behind out of focus, the camera pushing in slowly. The "
+        "detail holds best with a push in to a close frame previewed with show_close_frame. The "
+        "cost is that the last half second goes nearly still.",
+    ).replace(
+        "Beyond using the product, keep that movement off it, because the video model redraws a "
+        "product that moves.",
+        "Wind may move the clothes. In a close shot the body under the detail stays still, because "
+        "the video model redraws fabric when the body under it moves.",
     )
     assert CLOTHES_AD_PEOPLE_FILM_FACT == f"{BEFORE_FILM_FACT}\n{CLOTHES_AD_PEOPLE_BEFORE_FILM}"
 
@@ -1501,6 +1567,12 @@ def test_an_older_clothes_ad_keeps_every_word_it_was_given() -> None:
         picture_rules.DEC29_CLOTHES_AD_PEOPLE_FILM_FACT: "2c66cf56e66a2385",
         picture_rules.DEC29_CLOTHES_AD_PEOPLE_BEFORE_FILM: "e109ad7bf8aeb469",
         DEC29_BEATS_NOTE: "871c0e96b27521a1",
+        # Sent until the close shot kept the body in place.
+        picture_rules.DEC31_CLOTHES_BEFORE_IDEAS: "708c31bec654be0d",
+        picture_rules.DEC31_PEOPLE_FILM_FACT: "4ad655cd4c9ff24e",
+        picture_rules.DEC31_PEOPLE_BEFORE_FILM: "c79b8cdb11d2f043",
+        picture_rules.DEC31_CLOTHES_AD_PEOPLE_FILM_FACT: "4c36e3ff36445d19",
+        picture_rules.DEC31_CLOTHES_AD_PEOPLE_BEFORE_FILM: "8d7b6b68c870e90e",
     }
     for words, was in sent.items():
         assert sha256(words.encode()).hexdigest()[:16] == was, words[:80]

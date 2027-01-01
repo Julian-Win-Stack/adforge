@@ -81,11 +81,17 @@ def _box(text: str) -> str:
     return text if text.endswith((".", "!", "?")) else f"{text}."
 
 
-def product_clip_direction(move: ClipMove, event: str) -> str:
-    """Describe what stays fixed on a product shot and what moves around it."""
+VISIBLE_EVENT = "Visible event"
+BEHIND_THE_PRODUCT = "Movement in the light or background"
+
+
+def product_clip_direction(move: ClipMove, event: str, *, alone: bool = True) -> str:
+    """Describe what stays fixed on a product shot and what moves around it. `alone` is a shot
+    with no person or hand in it, whose pinned move allows movement only behind the product."""
     if not (event := event.strip()):
         return PRODUCT_STAYS_STILL
-    area = "Visible event" if move == "action" else "Movement in the light or background"
+    behind = alone and move != "action"
+    area = BEHIND_THE_PRODUCT if behind else VISIBLE_EVENT
     punctuation = "" if event.endswith((".", "!", "?")) else "."
     return f"{PRODUCT_STAYS_STILL} {area}: {event}{punctuation}"
 

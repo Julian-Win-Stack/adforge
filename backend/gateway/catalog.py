@@ -188,6 +188,7 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     # brief tested it on, and the first question asks whether the references show enough.
     "check_clip_product": CLIP_JUDGE_MODEL,
     "check_clip_references": CLIP_JUDGE_MODEL,
+    "check_clip_turn": CLIP_JUDGE_MODEL,
     "transcribe_line": "scribe_v2",
     "transcribe_product_video": "scribe_v2",
     "transcribe_reference_ad": "scribe_v2",
@@ -227,6 +228,7 @@ SLOW_ANSWER_SECONDS: dict[str, float] = {
     "check_clip_pass_through": 600,
     "check_clip_product": 600,
     "check_clip_references": 600,
+    "check_clip_turn": 600,
     # Each watcher part can contain as many sheets as a clip check.
     "watch_video": 600,
     "label_reference_ad": 600,
