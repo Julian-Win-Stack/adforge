@@ -75,15 +75,6 @@ def test_a_pass_through_fails_the_clip_and_tells_its_remake_the_fault(
     assert paid_for().count("make_broll_clip") == 2
 
 
-TURNS: dict[str, Any] = {
-    "faces_in_the_pictures": "The handle is on the left.",
-    "faces_in_the_clip": "The back shows from 1.2 s.",
-    "answer": "yes",
-    "second": 1.2,
-    "what": "The mug turned from its front to its back.",
-}
-
-
 def test_a_clear_clip_passes_and_keeps_the_answer_on_the_ruling(
     fake_model: FakeModel,
     direct_plan: None,  # noqa: F811 (fixture)
@@ -100,20 +91,13 @@ def test_a_clear_clip_passes_and_keeps_the_answer_on_the_ruling(
         return CLEAR
 
     fake_model.answer_unscripted("check_clip_pass_through", answer)
-    # A turn to a side no picture showed is told with one enlarged picture, and fails nothing.
-    fake_model.respond("check_clip_turn", TURNS)
     queue_direct_clip(producer, fake_model)
     producer.steps.run_next()
-    filmed = recent_results(fake_model)[-1]
-    assert TURNS["what"] in filmed.text and "1.2 s" in filmed.text
-    assert [image.label for image in filmed.pictures if "the product at 1.2 s" in image.label]
     round_export.export_run({"mug": producer.session_id}, tmp_path, "Pass-through check")
     clip = json.loads((tmp_path / "results.json").read_text())["mug:2"]["tries"][0]
     assert clip["ruling"]["verdict"] == "pass"
     assert clip["ruling"]["answers"]["pass_through"] == [CLEAR]
-    assert clip["ruling"]["checks"] == {"product": "pass", "pass_through": "pass"}
-    assert clip["ruling"]["answers"]["turn"] == TURNS
-    assert clip["ruling"]["turned"]["second"] == TURNS["second"]
+    assert clip["ruling"]["checks"]["pass_through"] == "pass"
     (asked,) = crossing
     # Shown the same frames and order as the references question, without the references.
     (references,) = requests

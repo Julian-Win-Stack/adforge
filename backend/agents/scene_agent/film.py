@@ -18,7 +18,7 @@ from jobs import (
 from jobs.models import AgentFix, AgentFixTry, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.notices import warnings_for_ad
 
-from . import lifecycle, page_views, pieces, turn_sheet
+from . import lifecycle, page_views, pieces
 from .photos import evidence_photos
 
 
@@ -123,7 +123,6 @@ def render_try(
                 ):
                     work._judge_clip(step, clip)
                 clip.refresh_from_db()
-            turn_sheet.keep(scene.job, clip, sent)
         if transcript is not None:
             clip_words.record_pace(step, clip, transcript)
         row.clip = clip

@@ -36,24 +36,15 @@ MODEL = "gpt-6.2-sol"
 # variants. When the check changes again, move these versions to EARLIER_JUDGES.
 JUDGE = "PRODUCT_CHECK sha256:09d46e924d64"
 JUDGE_WORDING_VERSIONS = {
-    "05088f090d",
-    "5685ab6d17",
-    "73b47b19e3",
-    "9847802545",
-    "d0a3c54992",
-    "e9d2a20ba8",
+    "14b9a3ee15",
+    "5a0a973c46",
+    "7302aeaa6f",
+    "78d1d9a028",
+    "7cf3047f56",
+    "b2b2d12025",
 }
 # Earlier checks, kept so saved exports name the words that judged them.
 EARLIER_JUDGES = {
-    # Until Dec 31: the same product check, before the turn question was asked beside it.
-    JUDGE: {
-        "14b9a3ee15",
-        "5a0a973c46",
-        "7302aeaa6f",
-        "78d1d9a028",
-        "7cf3047f56",
-        "b2b2d12025",
-    },
     # #708 (Nov 17): only shape, colour and extra pieces.
     "PRODUCT_CHECK sha256:f3aefb7e2381": {
         "e8caf3ccda",

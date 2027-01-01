@@ -70,7 +70,7 @@ def test_the_judge_first_asks_whether_the_references_show_enough() -> None:
 
 def test_the_clip_judge_runs_as_proved() -> None:
     # Decider call 10: the proof's wrong fails pick the model, sol for every check.
-    for check in ("references", "product", "motion", "turn"):
+    for check in ("references", "product", "motion"):
         assert MODEL_FOR_PURPOSE[f"check_clip_{check}"] == "gpt-6.2-sol"
         # Each ask may take as long as the harness waited.
         assert SLOW_ANSWER_SECONDS[f"check_clip_{check}"] == 600
@@ -98,16 +98,14 @@ def test_everything_the_clip_judge_is_told_is_the_version_its_rulings_name() -> 
     # #693 (Julian Nov 16, 2026): retire the owner-change question and MOTION call.
     # #708 (Julian Nov 17, 2026): narrow PRODUCT and its answer notes; keep PASS_THROUGH.
     # #1620 (Julian Dec 11, 2026): a shiny surface turning dark is not a fault.
-    # Dec 31, 2026 (Julian's go): one more question, TURN_CHECK, told to the Producer and never a
-    # fail.
-    assert clip_judge.wording_version() == "9847802545"
+    assert clip_judge.wording_version() == "b2b2d12025"
     # #514 (#520): scene-agent reference labels and colour rule.
-    assert clip_judge.wording_version(scene=True) == "5685ab6d17"
+    assert clip_judge.wording_version(scene=True) == "78d1d9a028"
     # #327: talking clips expect a moving mouth.
     assert clip_judge.TALKING_SCENE_CONTEXT == (
         "The woman talks on camera in this clip; her mouth moving is expected."
     )
-    assert clip_judge.wording_version(scene=True, talking=True) == "05088f090d"
+    assert clip_judge.wording_version(scene=True, talking=True) == "7cf3047f56"
 
 
 # A table, chart or diagram is a chart, and a line-up shows this product itself as a picture

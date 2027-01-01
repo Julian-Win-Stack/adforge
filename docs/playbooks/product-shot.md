@@ -25,7 +25,7 @@ Advice to pick from, taken from the clip requests of a product ad company's own 
 |---|---|---|---|
 | Product alone, from the shop photo | Slow push-in over the whole clip to its best detail, first and last frame fixed on real pixels, ending about 2 times closer | A band of light crosses it; a hanging part may sway a little | Distance reads as motion and the end stays true to the photo. Sway is the riskiest part: an outline can change late in the clip |
 | Held in a hand, light behind it | Arc around it with a small push-in | The hand turns it a little and back; a curtain or leaves move in the background | The arc shows its depth and the turn catches the light |
-| Worn, no face in view | Push-in from the neckline (or wrist, or wherever it sits) to the detail, both ends fixed on the real photo | Hair or the clothes move in a breeze, something moves behind, a highlight crosses the surface | Shows it worn and lands on the real detail |
+| Worn, no face in view | Push-in from the neckline (or wrist, or wherever it sits) to the detail, both ends fixed on the real photo | The person breathes, shoulders turn a few degrees, a highlight crosses the surface | Shows it worn and lands on the real detail |
 | Worn, face in view | Pull out and tilt down to the product | A blink, a glance down, a breeze in the hair | Starts on the feeling and ends on the product |
 | Hands doing one small thing (a lid, a switch) | Slow push-in to that spot | The one action | The eye follows the camera to the action |
 | A problem moment | Handheld, a slight shake | The fumbling | Feels like real life, not a studio |
