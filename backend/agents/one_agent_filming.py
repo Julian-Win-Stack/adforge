@@ -1155,13 +1155,13 @@ def retry_advice(scene: Scene, number: int) -> str:
         phase = f"a different scene with the same purpose, try {number - SAME_SCENE_TRIES} of 2"
     if number < SAME_SCENE_TRIES:
         action = (
-            "Fix what went wrong in this scene first. Try a smaller action, a bigger view "
-            "of the product, or an edit to the starting picture."
+            "Fix what went wrong in this scene first. Try a bigger view of the "
+            "product or an edit to the starting picture."
         )
     elif number < CLIP_TRIES:
         action = (
-            "Try a different scene that shows the same purpose. A new angle, framing or "
-            "simpler action can carry it."
+            "Try a different scene that shows the same purpose. A new angle or "
+            "framing can carry it."
         )
     else:
         action = "Keep the best take that shows the purpose, or give up if no take shows it."

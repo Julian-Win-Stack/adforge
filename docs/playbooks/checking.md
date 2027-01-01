@@ -9,7 +9,7 @@ This playbook gives advice. A line that code checks says so.
 
 ## Checking pictures and clips
 
-- After two failed starting pictures of the same kind or two failed clips of the same action, switch approaches. Try a simpler action, a larger product in frame, different framing, a pinned move with the product held still, or the shop's own photo. If no approach remains, tell the Producer what failed and suggest another way to make the same shot.
+- After two failed starting pictures of the same kind or two failed clips of the same action, switch approaches. Try a larger product in frame, different framing, or the shop's own photo. If no approach remains, tell the Producer what failed and suggest another way to make the same shot.
 - Small edits tend to preserve a failed picture's underlying problem, so redraw a wrong shape or assembly. Bring a needed non-text mark closer while keeping the whole product in frame.
 - The model tends to give a strange grip when a hand hides a wrong part, so choose a photographed plain side or draw again if the part is unneeded. Keep the part in view when the scene needs it.
 - The same broken move tends to fail when shortened or slowed, so try a physically possible version, a different action that leaves the breaking part alone, or the result at the spot the product touched.
