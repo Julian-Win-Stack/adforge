@@ -42,6 +42,7 @@ from jobs.job_locks import OWNER_PART_REPAIR_LOCK, one_at_a_time
 from jobs.library import CustomerPhoto, entry
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.picture_rules import PART_STILL_FLAGGED as PART_STILL_FLAGGED
+from jobs.picture_rules import with_picture_answer_detail
 
 from . import fix_steps, one_agent_changes, one_agent_scenes, product_shots, show_pictures
 from .loop import Refused, ToolResult, on_hold
@@ -243,7 +244,7 @@ SELF_TOLD = (
 # picture can be right and only the video wrong.
 SELF_TOLD_WITH_STEPS = (
     "Code drew nothing for scene {scene}. If its starting picture is wrong, draw it now: a clip "
-    "filmed from the old one is then out of date. If it is right, keep it and film from it."
+    "filmed from the old one is then out of date. If it is right, go on with the steps."
 )
 ONLY_THE_VIDEO = (
     "When the look line and the starting picture are both right and only the video is wrong, "
@@ -525,7 +526,7 @@ class CheckProductLook(AdTool):
                 coverage__scene=scene, product_looks_wrong=True, look_checked__isnull=True
             ).update(look_checked=call)
             filing.refresh_from_db()
-            steps = _steps(scene, filing) if right else ""
+            steps = _steps(scene, filing, picture_changes=self.fix != SELF) if right else ""
             starting = None
             if fixed is not None:
                 kept, starting = _keep(scene, fixed, call)
@@ -544,7 +545,7 @@ class CheckProductLook(AdTool):
             if starting is not None:
                 call.result = one_agent_scenes.with_before_film_fact(scene, call.result)
                 call.result += product_flags.told(starting)
-            call.result += steps
+            call.result = _with_steps(call.result, steps)
             call.answer = "made"
             shown = fixed.shown if fixed else []
             call.pictures = [{"label": each.label, "key": each.key} for each in shown]
@@ -796,11 +797,17 @@ class PartTarget:
     look_line_right: bool = False
 
 
-def _steps(scene: Scene, filing: AskedChangeFiling) -> str:
-    """The fix steps at the end of an answer that found the look line right, in a clothes ad."""
+def _steps(scene: Scene, filing: AskedChangeFiling, *, picture_changes: bool) -> str:
+    """The fix steps an answer that found the look line right gives, in a clothes ad."""
     if not fix_steps.answers_the_owner(scene):
         return ""
-    return f"\n\n{fix_steps.after_the_look_check(scene, filing)}"
+    return fix_steps.after_the_look_check(scene, filing, picture_changes=picture_changes)
+
+
+def _with_steps(answer: str, steps: str) -> str:
+    """Put the steps before the guidance that closes a new picture's answer, which is known by
+    being the last text."""
+    return with_picture_answer_detail(answer, steps, separator="\n\n") if steps else answer
 
 
 def _part_is_current(scene: Scene, target: PartTarget) -> bool:
@@ -1088,7 +1095,7 @@ def _repair_locked(
                 coverage__scene=scene, product_looks_wrong=True, look_checked__isnull=True
             ).update(look_checked=call)
         steps = (
-            _steps(scene, target.filing)
+            _steps(scene, target.filing, picture_changes=True)
             if target.filing is not None and target.look_line_right
             else ""
         )
@@ -1101,7 +1108,11 @@ def _repair_locked(
                 scene=scene.number,
             )
             return _part_answer(
-                call, [*lines, (PART_NO_PHOTO if owner_message else CHECK_PART_NO_PHOTO) + steps]
+                call,
+                [
+                    *lines,
+                    _with_steps(PART_NO_PHOTO if owner_message else CHECK_PART_NO_PHOTO, steps),
+                ],
             )
         photo_record = photo.model_dump(exclude_none=True)
         repair_record = {
@@ -1158,7 +1169,7 @@ def _repair_locked(
         answer += product_flags.told(repaired, after_part_repair=True)
         if still_flagged:
             answer += f"\n\n{PART_STILL_FLAGGED}"
-        return _part_answer(call, [answer + steps], repaired)
+        return _part_answer(call, [_with_steps(answer, steps)], repaired)
 
 
 def _drawn_product(picture: ProducedItem) -> bool:

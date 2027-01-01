@@ -49,6 +49,11 @@ DISTANCE_KEPT = (
     "Scene {scene}'s distance in the plan is still wide, because its picture was drawn from that. "
     "Change it in the plan when you draw the closer picture."
 )
+# After the shop owner's complaint, when the picture had to change: the steps are for the video.
+PICTURE_FIRST = (
+    "Settle the starting picture first and film the shot from it as planned. The steps are for a "
+    "video that still comes out wrong."
+)
 ALL_TAKEN = "keep the best take and tell the shop owner what is still off"
 
 # How a step went, in the shot's list.
@@ -74,11 +79,7 @@ def tick(scene: Scene, step: int, *, picture: ProducedItem | None = None) -> str
     if not makes_clothes_ad(scene.job):
         return ""
     told = ""
-    if (
-        step in (STILL, END_PICTURE)
-        and scene.ends_on_end_picture == "no"
-        and one_agent_note.is_people_shot(scene)
-    ):
+    if _drawn_moving(scene, step):
         told = f"\n\n{DRAW_AT_REST.format(scene=scene.number)}\n{CLOTHES_AD_STAY_IN_PLACE}"
     if step == END_PICTURE:
         scene.ends_on_end_picture = "yes"
@@ -92,6 +93,15 @@ def tick(scene: Scene, step: int, *, picture: ProducedItem | None = None) -> str
             told = f"\n\n{DISTANCE_KEPT.format(scene=scene.number)}"
     scene.save(update_fields=["ends_on_end_picture", "distance"])
     return told
+
+
+def _drawn_moving(scene: Scene, step: int) -> bool:
+    """Whether `step` holds still a person the plan had drawn in the middle of a movement."""
+    return (
+        step in (STILL, END_PICTURE)
+        and scene.ends_on_end_picture == "no"
+        and one_agent_note.is_people_shot(scene)
+    )
 
 
 def _drawn_from_a_distance(picture: ProducedItem | None) -> bool:
@@ -129,17 +139,24 @@ def answers_the_owner(scene: Scene) -> bool:
     )
 
 
-def after_the_look_check(scene: Scene, filing: AskedChangeFiling) -> str:
+def after_the_look_check(
+    scene: Scene, filing: AskedChangeFiling, *, picture_changes: bool = False
+) -> str:
     """What the Producer is told once it found the look line right for the shop owner's change
-    `filing`: the steps, and how the shot's went."""
+    `filing`: the steps, and how the shot's went. `picture_changes` when its answer had the
+    starting picture fixed, which comes before any step."""
     takes = _takes(scene)
     since = [
         take
         for take in takes
         if take.tool_call.scene_run and take.tool_call.scene_run.asked_filing_id == filing.pk
     ]
-    upcoming = _next(scene, takes, since=since)
-    return f"{FIX_STEPS}\n{steps_taken(scene, takes)} Next: {upcoming}."
+    step = _next_step(scene, takes, since)
+    told = f"{FIX_STEPS}\n{steps_taken(scene, takes)}"
+    if picture_changes:
+        return f"{told} {PICTURE_FIRST} Next then: {_named(step)}."
+    at_rest = f" {DRAW_AT_REST.format(scene=scene.number)}" if _drawn_moving(scene, step) else ""
+    return f"{told} Next: {_named(step)}.{at_rest}"
 
 
 def next_after_last_take(scene: Scene) -> str:
@@ -204,15 +221,21 @@ def steps_taken(scene: Scene, takes: Sequence[AgentFixTry]) -> str:
     return f"Fix steps of scene {scene.number} so far. " + " ".join(lines)
 
 
-def _next(
-    scene: Scene, takes: Sequence[AgentFixTry], *, since: Sequence[AgentFixTry] | None = None
-) -> str:
-    """`since` is the takes filmed for the shop owner's latest change, read from `takes` when not
-    given: a change just filed has none yet."""
+def _next(scene: Scene, takes: Sequence[AgentFixTry]) -> str:
+    return _named(_next_step(scene, takes, _since_the_owners_change(takes)))
+
+
+def _next_step(scene: Scene, takes: Sequence[AgentFixTry], since: Sequence[AgentFixTry]) -> int:
+    """The step to take next, past the last one when all are taken. `since` is the takes filmed
+    for the shop owner's latest change."""
     step = _taken(scene, takes) + 1
     if step not in STEP_WORDS:
         # Steps used up before the shop owner's latest change don't end the tries it gave.
-        step = _taken(scene, _since_the_owners_change(takes) if since is None else since) + 1
+        step = _taken(scene, since) + 1
+    return step
+
+
+def _named(step: int) -> str:
     return f"step {step}, {STEP_WORDS[step]}" if step in STEP_WORDS else ALL_TAKEN
 
 

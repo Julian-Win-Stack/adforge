@@ -15,6 +15,7 @@ from agents.fix_steps import (
     FIX_STEPS,
     NOT_TRIED,
     PASSED,
+    PICTURE_FIRST,
     PLANNED,
     STEP_WORDS,
     TRIED,
@@ -451,8 +452,7 @@ def test_a_right_look_line_brings_the_steps_and_the_shots_list(ad: Job) -> None:
     _take(scene, "pass", step=1)
     filing = _filed(scene)
     told = _look_checked(scene)
-    assert f"{FIX_STEPS}\nFix steps of scene 1 so far. Step 1: {PASSED_TRY}." in told
-    assert told.endswith(NEXT[2])
+    assert FIX_STEPS in told and f"Step 1: {PASSED_TRY}." in told and NEXT[2] in told
     # The picture can be right, so it isn't told to draw a new one whatever it found.
     assert look_check.SELF_TOLD_WITH_STEPS.format(scene=1) in told
     assert look_check.SELF_TOLD.format(scene=1) not in told
@@ -503,7 +503,17 @@ def test_a_shot_with_no_step_on_record_starts_from_its_plan(
     scene = _saved(ad, distance="close", ends_on_end_picture=ends)
     _take(scene, "pass")
     _filed(scene)
-    assert _look_checked(scene).endswith(NEXT[upcoming])
+    told = _look_checked(scene)
+    assert NEXT[upcoming] in told
+    # A person drawn in the middle of a movement is drawn again before being held still.
+    assert (DRAW_AT_REST.format(scene=1) in told) is (ends == "no")
+
+
+def test_a_picture_that_changes_is_settled_before_any_step(ad: Job) -> None:
+    scene = _saved(ad, distance="close", ends_on_end_picture="no")
+    told = fix_steps.after_the_look_check(scene, _filed(scene), picture_changes=True)
+    assert FIX_STEPS in told and PICTURE_FIRST in told
+    assert NEXT[1] not in told and DRAW_AT_REST.format(scene=1) not in told
 
 
 def test_a_new_change_is_not_told_every_step_is_used_up(ad: Job) -> None:

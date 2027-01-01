@@ -763,9 +763,10 @@ Ticking 1 or 2 on a person's shot planned without an end picture also tells the 
 the picture again with the person at rest; the take still runs. Once a step is ticked, the note
 after every take of that shot lists each step and how it went, read from the saved takes. The steps
 and the list also end `check_product_look`'s answer when the shop owner said the product looks wrong
-in a clothes ad's shot and the look line is right, with the next step after those already taken. A
-clip whose detail is lost or blurred counts as the product looking wrong, and the filing says how to
-answer when only the video is wrong, so a right picture is kept. Nothing is refused over a step.
+in a clothes ad's shot and the look line is right, with the next step after those already taken, or
+after the picture is settled when that answer changes the picture. In a clothes ad a clip whose
+detail is lost or blurred counts as the product looking wrong, and the filing says how to answer
+when only the video is wrong, so a right picture is kept. Nothing is refused over a step.
 Before making pictures, a plan, re-plan, scene edit or addition that makes people shots new
 ends its answer by naming those scenes and explaining how to draw people caught mid-action
 (`PEOPLE_BEFORE_PICTURES`).
