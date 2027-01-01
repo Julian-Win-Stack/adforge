@@ -531,16 +531,23 @@ DEC31_PEOPLE_BEFORE_FILM = (
 )
 # Before each film request of a clothes ad, whose edit keeps only a part of the clip.
 CLOTHES_AD_PEOPLE_BEFORE_FILM = with_one_change(
-    PEOPLE_BEFORE_FILM,
+    with_one_change(
+        PEOPLE_BEFORE_FILM,
+        "Beyond using the product, keep that movement off it, because the video model redraws a "
+        "product that moves.",
+        "Wind may move the clothes. In a close shot the body under the detail stays still, because "
+        "the video model redraws fabric when the body under it moves.",
+    ),
     "Fill the clip's seconds with small real movements in time order (a hand pushing hair back, "
     "reaching for the next thing).",
     "In this ad the edit keeps only the best 1.5 to 3 seconds of the clip, so write one simple "
     "movement that is going from the first frame to the last at an even pace, with no start, no "
     "stop and no second action. The head stays up and the eyes stay on where the person is "
     "heading. A close shot of a detail is filmed another way: the person stands there, and the "
-    "body under the detail stays in place, because the video model finishes a lifted heel or a "
-    "shift of weight as a step or a turn. Its request says which way the person stands, "
-    "that the feet stay exactly where they are and that the body under the detail faces the "
+    "body under the detail stays in place, because the video model finishes a movement it finds "
+    "half done, such as a foot already off the ground, as a step or a turn. Its request says "
+    "which way the person stands, that the feet stay exactly where they are and that the body "
+    "under the detail faces the "
     "camera the whole time. Then it says what moves: the fabric in a steady breeze from the "
     "first frame to the last, something behind out of focus, the camera pushing in slowly. The "
     "detail holds best with a push in to a close frame previewed with show_close_frame. The "

@@ -40,18 +40,24 @@ MOST_OF_WIDTH = 0.6
 ROOM = 1.15
 MOST_REFERENCES = 3
 
-TURNED = (
+TURN_FACT = (
     "At {second:g} s the clip shows a side that the pictures it was filmed from don't show: "
     "{what} The video model made that side up, so the product may be wrong there."
 )
 COMPARE = (
-    "The last picture shows that second whole, then the product enlarged around it and in the "
-    "pictures the clip was filmed from."
+    "The last picture shows that second whole, then the product enlarged (the middle of a large "
+    "one) around it and in the pictures the clip was filmed from. Where a title says 'shown "
+    "whole', the product wasn't found there, so that picture is not enlarged."
 )
 DECIDE = (
     "You decide. Where the product is still right, keep the clip. Where it is not, keep only the "
     "seconds before the turn, or film again with a changed action: the same request mostly turns "
     "the same way again."
+)
+# For a clip that failed a check: a right product doesn't undo that.
+DECIDE_AFTER_A_FAIL = (
+    "The clip failed for the reason above either way. When you film again, change the action "
+    "that led to the turn too."
 )
 
 
@@ -73,17 +79,19 @@ def keep(job: Job, clip: ProducedItem, sent: SentList) -> None:
 
 def told(clip: ProducedItem, label: str) -> tuple[list[str], list[Image]]:
     """The words and the picture for a flagged clip, or nothing."""
-    turned = (clip.ruling or {}).get(clip_judge.TURNED)
+    ruling = clip.ruling or {}
+    turned = ruling.get(clip_judge.TURNED)
     if turned is None:
         return [], []
     what = turned["what"].strip().rstrip(".") + "."
-    words = TURNED.format(second=turned["second"], what=what)
+    words = TURN_FACT.format(second=turned["second"], what=what)
+    decide = DECIDE_AFTER_A_FAIL if ruling.get("verdict") == "fail" else DECIDE
     if "sheet" not in turned:
-        return [f"{words} {DECIDE}"], []
-    return [f"{words} {COMPARE} {DECIDE}"], [
+        return [f"{words} {decide}"], []
+    return [f"{words} {COMPARE} {decide}"], [
         Image(
-            label=f"{label}, the product at {turned['second']:g} s, enlarged beside the pictures "
-            "it was filmed from",
+            label=f"{label}, the product at {turned['second']:g} s beside the pictures it was "
+            "filmed from",
             key=turned["sheet"],
         )
     ]
@@ -107,14 +115,16 @@ def _sheet(job: Job, clip: ProducedItem, sent: SentList, second: float) -> str:
     flagged = file_store.save("clip_frame.jpg", frames[at])
     box = box_in(flagged)
     shown = [("Starting picture", sent.starting_picture), ("End picture", sent.end_picture)]
+
+    def zoomed(title: str, data: bytes, found: Box | None) -> tuple[str, PIL.Image.Image]:
+        return title if found else f"{title}, shown whole", _enlarged(_opened(data), found)
+
     given = [
-        (title, _enlarged(_opened(file_store.read(picture.file)), box_in(picture.file)))
+        zoomed(title, file_store.read(picture.file), box_in(picture.file))
         for title, picture in shown
         if picture is not None
     ]
-    around = [
-        (f"Clip at {time:g} s", _enlarged(_opened(data), box)) for time, data in frames.items()
-    ]
+    around = [zoomed(f"Clip at {time:g} s", data, box) for time, data in frames.items()]
     zooms = [*given[:1], *around, *given[1:]]
     data = joined(f"Whole frame at {at:g} s", _marked(_opened(frames[at]), box), zooms)
     return file_store.save("turned_clip.jpg", data)

@@ -11,7 +11,11 @@ from pydantic import ValidationError
 
 from adforge import file_store
 from agents.scene_agent import product_redraw, turn_sheet
-from agents.scene_prompts import product_clip_direction
+from agents.scene_prompts import (
+    BEHIND_THE_PRODUCT,
+    VISIBLE_EVENT,
+    product_clip_direction,
+)
 from jobs import clip_judge
 from jobs.library import SentList, StartingPicture
 from jobs.models import Job, ProducedItem
@@ -93,6 +97,7 @@ def test_a_flagged_clip_gets_one_picture_once(monkeypatch: pytest.MonkeyPatch) -
     words, pictures = told(clip)
     assert "1.2 s" in words and "The body turned." in words
     assert pictures == ["sheet.jpg"]
+    assert turn_sheet.DECIDE in words
     assert clip.ruling is not None and clip.ruling["verdict"] == "pass"
 
 
@@ -109,6 +114,13 @@ def test_a_picture_that_cannot_be_made_still_leaves_the_words(
     assert "1.2 s" in words
     assert turn_sheet.COMPARE not in words
     assert pictures == []
+
+
+def test_a_failed_clip_is_not_told_it_may_stay() -> None:
+    clip = _Clip({"verdict": "fail", "turned": {"second": 1.2, "what": "It turned."}})
+    words, _ = told(clip)
+    assert turn_sheet.DECIDE not in words
+    assert turn_sheet.DECIDE_AFTER_A_FAIL in words
 
 
 @pytest.mark.parametrize("ruling", [None, {"verdict": "pass"}])
@@ -135,26 +147,51 @@ def test_the_picture_enlarges_the_product_beside_the_whole_frame() -> None:
         assert made.height > 2 * turn_sheet.ZOOM_SIDE
 
 
-def test_no_product_photo_leaves_the_pictures_whole(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("photo", [True, False])
+def test_the_picture_goes_from_the_start_to_the_end_and_says_what_is_shown_whole(
+    monkeypatch: pytest.MonkeyPatch, photo: bool
+) -> None:
     data = io.BytesIO()
     PIL.Image.new("RGB", (90, 160), "white").save(data, "JPEG")
-    monkeypatch.setattr(turn_sheet, "_frames", lambda *_: {1.2: data.getvalue()})
+    looked: list[str] = []
+    titles: list[str] = []
+
+    def find(job: Job, key: str, *_: Any, **__: Any) -> Box:
+        looked.append(key)
+        if key == "end.jpg":
+            raise RuntimeError("the finder is down")
+        return Box(left=0.2, top=0.2, right=0.6, bottom=0.6)
+
+    def joined(title: str, whole: PIL.Image.Image, zooms: list[tuple[str, Any]]) -> bytes:
+        titles.extend(name for name, _ in zooms)
+        return b""
+
+    monkeypatch.setattr(
+        turn_sheet, "_frames", lambda *_: dict.fromkeys((0.9, 1.2, 1.5), data.getvalue())
+    )
     monkeypatch.setattr(file_store, "read", lambda _: data.getvalue())
     monkeypatch.setattr(file_store, "save", lambda name, _: name)
-
-    def asked(*_: Any, **__: Any) -> None:
-        raise AssertionError("with no photo the finder could box something else")
-
-    monkeypatch.setattr(product_redraw, "find", asked)
-    sent = sent_list(starting_picture=START, end_picture=None, picture_photos=[], pictures=[])
+    monkeypatch.setattr(product_redraw, "find", find)
+    monkeypatch.setattr(turn_sheet, "joined", joined)
+    sent = sent_list(
+        starting_picture=START,
+        end_picture=StartingPicture(file="end.jpg"),
+        picture_photos=[SimpleNamespace(file="photo.jpg")] if photo else [],
+        pictures=[],
+    )
     clip = SimpleNamespace(pk=1, file="clip.mp4")
-    made = turn_sheet._sheet(cast(Job, None), cast(ProducedItem, clip), sent, 1.2)
-    assert made == "turned_clip.jpg"
+    turn_sheet._sheet(cast(Job, None), cast(ProducedItem, clip), sent, 1.2)
+    order = ["Starting picture", "Clip at 0.9 s", "Clip at 1.2 s", "Clip at 1.5 s", "End picture"]
+    assert [title.removesuffix(", shown whole") for title in titles] == order
+    whole = [title for title in titles if title.endswith(", shown whole")]
+    # With no photo nothing is searched for: the finder could box something else.
+    assert len(whole) == (1 if photo else 5)
+    assert titles[-1] in whole
+    assert bool(looked) is photo
 
 
 def test_a_pinned_move_keeps_movement_behind_a_product_alone_only() -> None:
     behind = product_clip_direction("push in", "Leaves sway")
-    assert "Movement in the light or background: Leaves sway." in behind
+    assert f"{BEHIND_THE_PRODUCT}: Leaves sway." in behind
     with_a_hand = product_clip_direction("push in", "The sleeve sways", alone=False)
-    assert "Movement in the light or background" not in with_a_hand
-    assert "The sleeve sways." in with_a_hand
+    assert f"{VISIBLE_EVENT}: The sleeve sways." in with_a_hand

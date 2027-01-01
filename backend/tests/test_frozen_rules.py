@@ -1453,8 +1453,9 @@ def test_the_clothes_ad_notes_match_the_words_julian_judged() -> None:
         "part fills the frame. The person stands there and is not in the middle of an action: the "
         "body under the part faces the camera and stays in place. The video model makes up any "
         "side the picture does not show, redraws fabric when the body under it moves, and finishes "
-        "a movement it finds half done, so a lifted heel or a shift of weight turns into a step or "
-        "a turn. What moves is what the frame shows: the fabric in a breeze, something behind, the "
+        "a movement it finds half done, "
+        "such as a foot already off the ground, as a step or a turn. What moves is what the "
+        "frame shows: the fabric in a breeze, something behind, the "
         "camera pushing in. For a close shot this takes the place of the advice to give a person "
         "something they are in the middle of doing. The detail holds best when the clip ends on a "
         "closer crop of its own starting picture: preview it with show_close_frame and film a push "
@@ -1488,8 +1489,10 @@ def test_the_clothes_ad_notes_match_the_words_julian_judged() -> None:
         "of doing and where they are heading, with the head up and the eyes on that, off to one "
         "side of the camera. A close shot of a detail is the exception, also to the advice on "
         "drawing a person in the middle of an action: say that the person stands there, both feet "
-        "flat on the ground when they show, with the body under the detail facing the camera. The "
-        "video model finishes what a picture starts, so one drawn in the middle of a step turns "
+        "flat on the ground when they show, with the body under the detail facing the camera. "
+        "There "
+        "a still body facing front is what the shot needs. The video model finishes what a "
+        "picture starts, so one drawn in the middle of a step turns "
         "the detail away."
     )
 
@@ -1531,13 +1534,19 @@ def test_the_clothes_ad_changes_one_passage_of_each_people_note() -> None:
         "movement that is going from the first frame to the last at an even pace, with no start, "
         "no stop and no second action. The head stays up and the eyes stay on where the person is "
         "heading. A close shot of a detail is filmed another way: the person stands there, and the "
-        "body under the detail stays in place, because the video model finishes a lifted heel or a "
-        "shift of weight as a step or a turn. Its request says which way the person stands, that "
+        "body under the detail stays in place, because the video model finishes a movement it "
+        "finds half done, such as a foot already off the ground, as a step or a turn. Its "
+        "request says which way the person stands, that "
         "the feet stay exactly where they are and that the body under the detail faces the camera "
         "the whole time. Then it says what moves: the fabric in a steady breeze from the first "
         "frame to the last, something behind out of focus, the camera pushing in slowly. The "
         "detail holds best with a push in to a close frame previewed with show_close_frame. The "
         "cost is that the last half second goes nearly still.",
+    ).replace(
+        "Beyond using the product, keep that movement off it, because the video model redraws a "
+        "product that moves.",
+        "Wind may move the clothes. In a close shot the body under the detail stays still, because "
+        "the video model redraws fabric when the body under it moves.",
     )
     assert CLOTHES_AD_PEOPLE_FILM_FACT == f"{BEFORE_FILM_FACT}\n{CLOTHES_AD_PEOPLE_BEFORE_FILM}"
 

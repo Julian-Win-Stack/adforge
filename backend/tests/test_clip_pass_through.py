@@ -106,7 +106,7 @@ def test_a_clear_clip_passes_and_keeps_the_answer_on_the_ruling(
     producer.steps.run_next()
     filmed = recent_results(fake_model)[-1]
     assert TURNS["what"] in filmed.text and "1.2 s" in filmed.text
-    assert [image.label for image in filmed.pictures if "enlarged" in image.label]
+    assert [image.label for image in filmed.pictures if "the product at 1.2 s" in image.label]
     round_export.export_run({"mug": producer.session_id}, tmp_path, "Pass-through check")
     clip = json.loads((tmp_path / "results.json").read_text())["mug:2"]["tries"][0]
     assert clip["ruling"]["verdict"] == "pass"
