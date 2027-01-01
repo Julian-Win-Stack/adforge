@@ -43,6 +43,17 @@ JUDGE_WORDING_VERSIONS = {
     "d0a3c54992",
     "e9d2a20ba8",
 }
+# The same check with one more "Not a fault" bullet, fine texture, asked only for a clothes ad's
+# wide moving shot (#2198, jobs/clip_judge.py:excuses_soft_texture).
+SOFT_TEXTURE_JUDGE = "PRODUCT_CHECK sha256:e2163c84f14a"
+SOFT_TEXTURE_WORDING_VERSIONS = {
+    "336fa09a3c",
+    "34f2dfec78",
+    "36c5eb5a72",
+    "8228941498",
+    "8950c18955",
+    "b73ca0090c",
+}
 # Earlier checks, kept so saved exports name the words that judged them.
 EARLIER_JUDGES = {
     # Until Dec 31: the same product check, before the turn question was asked beside it.
@@ -109,6 +120,8 @@ def _judge(wording: object) -> str:
     """The product check's words named by a saved ruling's wording version."""
     if wording in JUDGE_WORDING_VERSIONS:
         return JUDGE
+    if wording in SOFT_TEXTURE_WORDING_VERSIONS:
+        return SOFT_TEXTURE_JUDGE
     for judge, versions in EARLIER_JUDGES.items():
         if wording in versions:
             return judge
