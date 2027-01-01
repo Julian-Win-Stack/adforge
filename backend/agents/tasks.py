@@ -1064,7 +1064,7 @@ def _finish(
         # The job, then the chat, as every writer of a plan locks them: a notice said
         # here locks the job after the chat's message, so the job is locked first.
         ad = Job.with_dropped.select_for_update().get(pk=step.scene.job_id)
-        step.scene.refresh_from_db(fields=["number", "ends_on_end_picture"])
+        step.scene.refresh_from_db(fields=["number", "distance", "ends_on_end_picture"])
         # The plan's hands boxes follow scene numbers when an edit moves the scene.
         step.scene.job = ad
         # Failed as dead while it worked, as when its heartbeat stopped for a while: the

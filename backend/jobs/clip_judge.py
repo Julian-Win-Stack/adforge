@@ -49,7 +49,7 @@ from gateway.types import (
 from jobs.presenter_words import presenter_words
 
 from . import assembly, joined_pages, notices, product_card
-from .clothes_ad import makes_clothes_ad
+from .clothes_ad import ZOOM_IN, makes_clothes_ad, read_fix_step
 from .library import PAGE_VIEW_TIER, VIDEO_API_MOST_PIECE_SECONDS, SentList, sent_list_of
 from .models import AgentFixTry, ProducedItem, Scene, SceneAgentRun, SceneStep
 from .notices import post_left_out_by_the_filter, post_notice, post_refused_by_the_filter
@@ -695,17 +695,24 @@ def check_words(words: str, *, scene: bool = False, talking: bool = False, gende
     )
 
 
-def excuses_soft_texture(scene: Scene) -> bool:
+def _zooms_in(step: SceneStep) -> bool:
+    """Whether the take was filmed as the fix step that zooms in."""
+    return read_fix_step(step.tool_call.arguments.get("fix_step")) == ZOOM_IN
+
+
+def excuses_soft_texture(scene: Scene, *, zoomed_in: bool = False) -> bool:
     """Whether fine texture going soft is no fault in `scene`'s clip: a clothes ad's wide shot
-    that says it does not end on an end picture."""
+    that says it does not end on an end picture. A take that zooms in is no wide shot, also when
+    the plan still says wide."""
     return (
-        scene.distance == "wide"
+        not zoomed_in
+        and scene.distance == "wide"
         and scene.ends_on_end_picture == "no"
         and makes_clothes_ad(scene.job)
     )
 
 
-def product_question(scene: Scene, *, scene_agent: bool) -> str:
+def product_question(scene: Scene, *, scene_agent: bool, zoomed_in: bool = False) -> str:
     """PRODUCT's words for a clip of `scene`; `scene_agent` says its sent list has a starting
     picture."""
     words = check_words(
@@ -714,7 +721,7 @@ def product_question(scene: Scene, *, scene_agent: bool) -> str:
         talking=scene.kind == Scene.Kind.TALKING,
         gender=scene.job.person_gender,
     )
-    if not excuses_soft_texture(scene):
+    if not excuses_soft_texture(scene, zoomed_in=zoomed_in):
         return words
     last_excuse = f"- {SHINY_SURFACE_NOT_A_FAULT}\n"
     assert words.count(last_excuse) == 1
@@ -905,7 +912,11 @@ def _asked_against_sent(
             beside = [Image(label=r["label"], key=r["key"]) for r in sent_references(only)]
         return _Ask(
             "check_clip_product",
-            product_question(step.scene, scene_agent=sent.starting_picture is not None)
+            product_question(
+                step.scene,
+                scene_agent=sent.starting_picture is not None,
+                zoomed_in=_zooms_in(step),
+            )
             + views
             + left_out,
             SentClipCheckHandoff(ask=ask, **{k: v for k, v in its.items() if k != "order"}),
@@ -1022,7 +1033,7 @@ def _sent_ruling_facts(step: SceneStep, clip: ProducedItem) -> dict[str, Any]:
             scene=sent is not None and sent.starting_picture is not None,
             talking=(step.scene.kind == Scene.Kind.TALKING),
             gender=step.scene.job.person_gender,
-            soft_texture=excuses_soft_texture(step.scene),
+            soft_texture=excuses_soft_texture(step.scene, zoomed_in=_zooms_in(step)),
         ),
         "models": {
             purpose.removeprefix("check_clip_"): catalog.MODEL_FOR_PURPOSE[purpose]

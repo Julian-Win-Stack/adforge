@@ -90,6 +90,7 @@ Words that mean something special in this app, or are easily mixed up. How thing
 - **Starting picture**: a clip's first frame. The owner sees it only once it is filmed, unless the Producer posts it.
 - **End picture**: the frame a clip must end on, edited from its starting picture.
 - **Pinned last frame**: the clip ends on an end picture or on a push-in's close frame. A pull back is not one.
+- **Fix step**: in a clothes ad, one of the three ordered ways to fix a product that came out wrong in a shot: the product does not move, an end picture, zoom in.
 - **Real photo** (or real picture): the shop's or owner's own pixels: a product photo, a look frame, or a crop of one. How-to pictures are never sent to the picture model.
 - **Customer photo**: from the page's review or social sections. It can only guide a drawing.
 - **On-screen check**: would a shop show this library picture, as it is, in a paid ad? A real picture that fails can still start a clip; the Producer decides.

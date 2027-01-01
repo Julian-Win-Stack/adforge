@@ -753,6 +753,16 @@ of the clip (`CLOTHES_AD_PEOPLE_BEFORE_FILM`, `CLOTHES_AD_PEOPLE_FILM_FACT`). On
 on an end picture is also told to keep the person in place (`CLOTHES_AD_STAY_IN_PLACE`). A shot saved
 before the plan asked that keeps the earlier note, which has the advice in it. When an edit or a
 replan changes the answer after the picture is made, that tool's answer says what now applies.
+When the clip check fails a clothes ad's close or detail shot for the product, the note after that
+take gives the **fix steps** in order in place of the usual "try next" advice: first a right
+starting picture, then 1, the product does not move; 2, an end picture; 3, zoom in
+(`agents/fix_steps.py`). `film` has an optional box, `fix_step`, for which step a take is. Ticking
+2 makes the shot end on an end picture, and ticking 3 makes a wide shot close, unless its picture
+was drawn from that distance: then the Producer is told to change it with a closer picture.
+Ticking 1 or 2 on a person's shot planned without an end picture also tells the Producer to draw
+the picture again with the person at rest; the take still runs. Once a step is ticked, the note
+after every take of that shot lists each step and how it went, read from the saved takes. Nothing
+is refused over a step.
 Before making pictures, a plan, re-plan, scene edit or addition that makes people shots new
 ends its answer by naming those scenes and explaining how to draw people caught mid-action
 (`PEOPLE_BEFORE_PICTURES`).

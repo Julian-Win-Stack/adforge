@@ -46,6 +46,7 @@ from jobs import (
 )
 from jobs.cast import speaker
 from jobs.models import (
+    BEFORE_FIX_STEP,
     AgentFixTry,
     ProducedItem,
     ReferenceAdBreakdown,
@@ -60,6 +61,7 @@ from jobs.recolour import recolour
 from . import (
     cut_or_refilm,
     execution_boundary,
+    fix_steps,
     hard_list,
     one_agent_changes,
     one_agent_note,
@@ -403,6 +405,7 @@ class FilmScene(AdTool):
     owner_asked: bool = Field(default=False, description="True when filming for an owner's change.")
     cut_cant_fix: str = Field(default="", description=cut_or_refilm.REASON_HELP)
     product_words_shot: WordsShot | None = Field(default=None, description=FILM_WORDS_SHOT_HELP)
+    fix_step: fix_steps.FixStep = Field(default=None, description=fix_steps.FIX_STEP_BOX)
 
     _saved_before_words_shot: bool = PrivateAttr(default=False)
     _saved_before_same_picture_reason: bool = PrivateAttr(default=False)
@@ -477,6 +480,7 @@ class FilmScene(AdTool):
         quote_left_out = False
         page_video_left_out = False
         posted = ""
+        step_note = ""
         changes: list[str] = []
         with transaction.atomic():
             step = call.scene_steps.filter(kind=SceneStep.Kind.FILM_SCENE).first()
@@ -578,6 +582,13 @@ class FilmScene(AdTool):
                     self._note_a_move_past_a_cut_edge(call, scene, source or picture, end)
                     # The chat shows a starting picture only once it is filmed (#1970).
                     posted = show_pictures.post_filmed(call.session, scene, picture)
+                boxes_before = scene.said_boxes()
+                if self.fix_step is not None:
+                    before = one_agent_scenes.run_inputs(scene)
+                    step_note = fix_steps.tick(scene, self.fix_step, picture=picture)
+                    if (edited := filing or run) is not None:
+                        # Keeping an earlier take puts back the boxes that take was filmed with.
+                        one_agent_scenes.record_run_edit(edited, before, scene)
                 step = one_agent_scenes.start_making_step(
                     call,
                     scene,
@@ -588,6 +599,9 @@ class FilmScene(AdTool):
                     made_from=source,
                     filing=filing,
                 )
+                if self.fix_step is not None and boxes_before:
+                    step.said_boxes = {**step.said_boxes, BEFORE_FIX_STEP: boxes_before}
+                    step.save(update_fields=["said_boxes"])
                 scene.plan_again()
                 if changes:
                     notices.post_notice(
@@ -616,6 +630,7 @@ class FilmScene(AdTool):
                 )
                 if caution := reusable_media.failed_picture_notes([step.made_from]):
                     answer += f" {caution}"
+            answer += step_note
             call.result, call.answer = answer, "made"
             call.save(update_fields=["result", "answer"])
             return answer
@@ -1057,11 +1072,15 @@ def scene_now_line(scene: Scene, *, finishing: SceneStep | None = None) -> str:
 def retry_notes(step: SceneStep, row: AgentFixTry, *, finding: bool) -> str:
     """Report what the next try can address, including a third try with the same action."""
     run = step.tool_call.scene_run
-    advice = retry_advice(step.scene, _scene_try(run, row)) if finding else ""
-    if run is not None and _unchanged_third_try(step, row, run):
+    number = _scene_try(run, row)
+    steps, say_next = fix_steps.after_take(step.scene, row, tries_left=number < CLIP_TRIES)
+    advice = retry_advice(step.scene, number, steps=steps if say_next else "") if finding else ""
+    if run is not None and not say_next and _unchanged_third_try(step, row, run):
         advice += f"\n{UNCHANGED_THIRD_TRY}"
     if finding and row.clip_id is not None and (row.sent or {}).get("end_picture"):
         advice += LAST_FRAME_RETRY
+    if steps and not say_next:
+        advice += f"\n{steps}"
     return advice
 
 
@@ -1147,9 +1166,12 @@ def shortfall_note(
     )
 
 
-def retry_advice(scene: Scene, number: int) -> str:
-    """Advice for a failed or flawed filmed try, from the ad and scene as saved."""
-    if number <= SAME_SCENE_TRIES:
+def retry_advice(scene: Scene, number: int, *, steps: str = "") -> str:
+    """Advice for a failed or flawed filmed try, from the ad and scene as saved. `steps`, what a
+    shot on the fix steps is told, takes the place of what to try next."""
+    if steps:
+        phase = f"try {number} of {CLIP_TRIES}"
+    elif number <= SAME_SCENE_TRIES:
         phase = f"the scene as written, try {number} of {SAME_SCENE_TRIES}"
     else:
         phase = f"a different scene with the same purpose, try {number - SAME_SCENE_TRIES} of 2"
@@ -1165,6 +1187,8 @@ def retry_advice(scene: Scene, number: int) -> str:
         )
     else:
         action = "Keep the best take that shows the purpose, or give up if no take shows it."
+    if steps:
+        action = steps if number < CLIP_TRIES else f"{action}\n{steps}"
     return f"\nIdea: {scene.job.idea}\nPurpose: {scene.purpose}\nThis was {phase}. {action}"
 
 
