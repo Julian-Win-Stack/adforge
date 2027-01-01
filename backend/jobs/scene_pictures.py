@@ -77,8 +77,12 @@ def mismatch(picture: ProducedItem, scene: Scene) -> str:
         for field in PICTURE_PLAN_CHOICES:
             if picture.step.plan_choices.get(field) != getattr(scene, field):
                 return f"the plan's {field} changed since it was made"
+        drawn_choices = scene.drawn_frame_choices()
         for field in PRODUCT_FRAME_CHOICES:
-            if (picture.step.plan_choices.get(field) or None) != (getattr(scene, field) or None):
+            used = picture.step.plan_choices.get(field) or None
+            if used is None and field not in drawn_choices:
+                continue
+            if used != (getattr(scene, field) or None):
                 return f"the plan's {field} changed since it was made"
     record = picture.sent or {}
     if scene.people is not None:

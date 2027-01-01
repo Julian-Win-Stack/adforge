@@ -1396,6 +1396,11 @@ def test_the_clothes_ad_notes_match_the_words_julian_judged() -> None:
         "stretch the fabric, because the video model redraws fabric that is pulled. The shop's "
         "photo of that part is what its picture is drawn from.\n"
         "- A proof: the one body movement that shows a claim, seen wide enough to read.\n"
+        "Each shot also says two things, and the plan has a box for each. Its distance: wide "
+        "shows the piece on the person in the place, close fills the frame with the piece, and "
+        "detail fills the frame with one part of it. Whether it ends on an end picture: yes only "
+        "when the person stays in place (a camera move, or movement with no end position, such as "
+        "fabric in a breeze); no for walking, stairs, a turn or a whole-body action.\n"
         "Every shot earns its place: the viewer sees something in it that no other shot shows. "
         "Two shots never show the same thing from the same distance. Open on the strongest "
         "look, mix the kinds, and end on the piece seen whole.\n"
@@ -1418,8 +1423,9 @@ def test_the_clothes_ad_notes_match_the_words_julian_judged() -> None:
         "it. In its boxes: write 'Clothes ad' in kind and 'product shots' in story_shape. In "
         "why_it_matters, list the special things you found, and for each one where you found it "
         "(the page's words or which photo) and which it got: a close shot, a proof shot, a "
-        "line, or nothing. In proof, say for each shot its kind, its place, what it shows that "
-        "no other shot shows, and why it makes someone want the piece. Write 'product shots, "
+        "line, or nothing. In proof, say for each shot its kind, its place, its distance, "
+        "whether it ends on an end picture, what it shows that no other shot shows, "
+        "and why it makes someone want the piece. Write 'product shots, "
         "thin story' in buyer_moment, belief, change, sentence and two_pictures_test, and tell "
         "the shots in story, in order, with each one's place.\n"
         "The other two ideas are chosen as said above, with the clothes ad in the place of one "
@@ -1465,6 +1471,11 @@ def test_the_clothes_ad_notes_match_the_words_julian_judged() -> None:
         "side of the camera, never on the clothes or the floor. Nobody turns within a shot. When "
         "the clothes carry a print, the viewer reads it in its close shot; in the other shots it "
         "stays flat and toward the camera.\n"
+        "Two boxes in every scene, each filled for every shot: distance, where wide shows the "
+        "piece on the person in the place, close fills the frame with the piece, and detail fills "
+        "the frame with one part of it; and ends_on_end_picture, yes only when the person stays in "
+        "place (a camera move, or movement with no end position, such as fabric in a breeze); no "
+        "for walking, stairs, a turn or a whole-body action.\n"
         "Lines: keep the idea's one or two lines, each on the shot that proves it, and a review "
         "line word for word. Every other shot stays clean. In this ad that takes the place of the "
         "general advice about a line on the first shot and about 3 to 5 lines an ad.\n"
@@ -1567,6 +1578,8 @@ def test_an_older_clothes_ad_keeps_every_word_it_was_given() -> None:
         picture_rules.DEC29_CLOTHES_AD_PEOPLE_FILM_FACT: "2c66cf56e66a2385",
         picture_rules.DEC29_CLOTHES_AD_PEOPLE_BEFORE_FILM: "e109ad7bf8aeb469",
         DEC29_BEATS_NOTE: "871c0e96b27521a1",
+        # Sent until each shot said its distance and whether it ends on an end picture.
+        picture_rules.JAN1_CLOTHES_BEFORE_IDEAS: "107af88fed8b1700",
         # Sent until the close shot kept the body in place.
         picture_rules.DEC31_CLOTHES_BEFORE_IDEAS: "708c31bec654be0d",
         picture_rules.DEC31_PEOPLE_FILM_FACT: "4ad655cd4c9ff24e",

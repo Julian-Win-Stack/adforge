@@ -26,14 +26,17 @@ from jobs.library import LibraryEntry, library_of
 from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
 from jobs.pace import h3_clip_seconds
 from jobs.plan_checks import (
+    CLOTHES_AD_BOXES,
     CheckedPlan,
     advice,
     check_plan,
+    clothes_ad_shot_problems,
     new_scene,
     normalize_photo_this_way,
     photo_this_way_problem,
     product_shot_problems,
     real_photo_first_problems,
+    without_unasked_end_picture,
 )
 from jobs.plan_form import (
     AD_TARGET_LIMIT,
@@ -199,6 +202,8 @@ class _SavedPlan(_PlanTarget, PlanForm):
     _saved_without_photo_this_way: set[int] = PrivateAttr(default_factory=set)
     _inherited_photo_this_way: set[int] = PrivateAttr(default_factory=set)
     _inherited_hands: set[int] = PrivateAttr(default_factory=set)
+    # The clothes ad boxes each scene left blank and took from its earlier scene.
+    _inherited_boxes: dict[int, dict[str, None]] = PrivateAttr(default_factory=dict)
 
     def save_plan(
         self,
@@ -309,7 +314,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
                     scene, note = normalize_photo_this_way(job, scene, number, originals)
                     if note:
                         self._changed.append(note)
-                planned_scenes.append(scene)
+                planned_scenes.append(without_unasked_end_picture(job, scene))
             kept = self._scenes_to_keep(job, old, checked, by_number, planned_scenes, cast=cast)
             new = set(range(1, len(self.scenes) + 1)) - kept.keys()
             reused_views = {
@@ -342,6 +347,9 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 }
                 checked.problems.extend(
                     real_photo_first_problems(planned, checking=photo_asked, reused=reused_views)
+                )
+                checked.problems.extend(
+                    self._clothes_ad_problems(job, old, kept, by_number, planned_scenes)
                 )
                 checked.problems.extend(
                     problem
@@ -400,6 +408,32 @@ class _SavedPlan(_PlanTarget, PlanForm):
         if checked.length_finding:
             report += "\n" + checked.length_finding
         raise Refused(report)
+
+    def _clothes_ad_problems(
+        self,
+        job: Job,
+        old: dict[int, Scene],
+        kept: dict[int, Scene],
+        library: dict[int, LibraryEntry],
+        planned_scenes: Sequence[ReplannedScene],
+    ) -> list[str]:
+        """The boxes a clothes ad's shots still owe. A shot that now shows something else says
+        them again: what it took from its earlier scene was said about another shot."""
+        as_sent: list[ScenePlan] = []
+        asked = set()
+        for number, scene in enumerate(planned_scenes, 1):
+            if number in kept:
+                if getattr(scene, "ends_on_end_picture", None) is not None:
+                    asked.add(number)
+            else:
+                earlier = old.get(scene.same_as) if scene.same_as is not None else None
+                before = _readable_plan(earlier, library) if earlier is not None else None
+                if plan_edits.needs_clothes_ad_boxes(before, scene):
+                    asked.add(number)
+                if before is not None and plan_edits.changed_product_view(before, scene):
+                    scene = scene.model_copy(update=self._inherited_boxes.get(number, {}))
+            as_sent.append(scene)
+        return clothes_ad_shot_problems(job, as_sent, checking=asked)
 
     def _key_moment(
         self, job: Job, kept: dict[int, Scene], checked: CheckedPlan, proposed: int | None
@@ -536,7 +570,14 @@ class _SavedPlan(_PlanTarget, PlanForm):
                     and requested.product_setting != previous.product_setting
                 ):
                     changed.append("the product setting")
-                if requested.distance and requested.distance != previous.distance:
+                if (
+                    requested.distance
+                    and requested.distance != previous.distance
+                    # Where no footage depends on it, _save writes it on the kept scene.
+                    and not previous.keeps_footage_at_any_distance(
+                        requested.ends_on_end_picture, requested.saved_person_in_shot
+                    )
+                ):
                     changed.append("the shot distance")
                 if requested.photo_this_way is not None and (
                     requested.photo_this_way
@@ -637,6 +678,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
             legacy = []
             new_purposes = []
             revised_product_motion = []
+            revised_boxes = []
             for number, scene in kept.items():
                 planned = self.scenes[number - 1]
                 if scene.seconds is None:
@@ -652,9 +694,16 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 if scene.product_motion != (planned.product_motion or ""):
                     scene.product_motion = planned.product_motion or ""
                     revised_product_motion.append(scene)
+                said = planned_scenes[number - 1]
+                if isinstance(said, _StoredReplannedScene) and said.ends_on_end_picture:
+                    # _scenes_to_keep let through only a distance the kept footage allows.
+                    scene.ends_on_end_picture = said.ends_on_end_picture
+                    scene.distance = said.distance or scene.distance
+                    revised_boxes.append(scene)
             Scene.objects.bulk_update(legacy, ["seconds"])
             Scene.objects.bulk_update(new_purposes, ["purpose"])
             Scene.objects.bulk_update(revised_product_motion, ["product_motion"])
+            Scene.objects.bulk_update(revised_boxes, ["ends_on_end_picture", "distance"])
         if cast is None:
             job.person_gender = self.person.gender if self.person else ""
             job.person_looks = self.person.looks if self.person else ""
@@ -1092,6 +1141,11 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
         changed: list[str] = []
         scenes: list[_StoredReplannedScene] = []
         inherited_photo_this_way = set()
+        inherited_boxes = {
+            number: {box: None for box in CLOTHES_AD_BOXES if getattr(scene, box) is None}
+            for number, scene in enumerate(self.scenes, 1)
+            if scene.same_as is not None
+        }
         for number, scene in enumerate(self.scenes, 1):
             saved = earlier.get(scene.same_as) if scene.same_as is not None else None
             if saved is not None:
@@ -1124,6 +1178,7 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
         )
         normalized._changed = changed
         normalized._inherited_photo_this_way = inherited_photo_this_way
+        normalized._inherited_boxes = inherited_boxes
         normalized._inherited_hands = {
             number
             for number, scene in enumerate(self.scenes, 1)
@@ -1266,6 +1321,7 @@ def _earlier_choices(job: Job) -> dict[int, dict[str, Any]]:
             "product_motion": previous.product_motion or None,
             "product_setting": previous.product_setting,
             "distance": previous.distance or None,
+            "ends_on_end_picture": previous.ends_on_end_picture or None,
             "photo_showing_shot": photo_showing_shot_saved(previous.photo_showing_shot),
             "photo_this_way": photo_showing_shot_saved(previous.planned_product_photo),
             "draw_reason": previous.draw_reason,

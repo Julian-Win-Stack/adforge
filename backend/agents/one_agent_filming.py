@@ -1292,7 +1292,7 @@ class KeepSceneClip(AdTool, KeepClip, _SeenFirst):
                     lifecycle._row(scene)
                     if clip.step is None
                     else {
-                        **clip.step.plan_choices,
+                        **clip.step.scene_choices(),
                         "line": clip.step.line,
                         "shows": clip.step.shows,
                     }
@@ -1303,7 +1303,7 @@ class KeepSceneClip(AdTool, KeepClip, _SeenFirst):
                 if filmed is None or filmed.clip is None:
                     raise Refused("Choose a filmed try from this scene's run.")
                 clip = filmed.clip
-                filmed_plan = filmed.step.plan_choices if filmed.step is not None else {}
+                filmed_plan = filmed.step.scene_choices() if filmed.step is not None else {}
                 snapshot = {**filmed_plan, **filmed.scene_row}
                 label = f"try {self.try_number}"
             words = self.still_wrong.strip()

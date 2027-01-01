@@ -39,6 +39,7 @@ from .owner_direction import (
 from .plan_checks import (
     CheckedPlan,
     check_plan,
+    clothes_ad_shot_problems,
     new_scene,
     normalize_photo_this_way,
     photo_this_way_problem,
@@ -48,6 +49,7 @@ from .plan_checks import (
     scene_fields,
     speech_problem,
     usable_shop_photos,
+    without_unasked_end_picture,
 )
 from .plan_form import (
     PlanForm,
@@ -140,7 +142,9 @@ def edit_form_scene(
         warnings: list[str] = []
         code_changes: list[str] = []
         old_plan = scene_plan(scene)
-        changed_view = replacement is not None and _changed_product_view(old_plan, replacement)
+        if replacement is not None:
+            replacement = without_unasked_end_picture(job, replacement)
+        changed_view = replacement is not None and changed_product_view(old_plan, replacement)
         if replacement is not None or person is not None or voice is not None:
             if (
                 isinstance(old_plan, SceneWithPurpose)
@@ -216,6 +220,9 @@ def edit_form_scene(
                 photo_checks=(number,)
                 if replacement is not None and needs_photo_check(old_plan, replacement)
                 else (),
+                clothes_ad_checks=(number,)
+                if replacement is not None and needs_clothes_ad_boxes(old_plan, replacement)
+                else (),
                 reused=reused,
                 motion_warning_for=index + 1,
             )
@@ -244,8 +251,13 @@ def edit_form_scene(
             "owner_shot_quote",
             "owner_shot_permissions",
             "product_motion",
+            "ends_on_end_picture",
             "reused_product_view",
         }
+        if isinstance(replacement, SceneWithPurpose) and scene.keeps_footage_at_any_distance(
+            replacement.ends_on_end_picture, replacement.saved_person_in_shot
+        ):
+            metadata.add("distance")
         filmed = set(changed) - {"overlay", "purpose", *metadata}
         if filmed and scene.steps.filter(status=SceneStep.Status.RUNNING).exists():
             raise CantEdit(
@@ -338,6 +350,7 @@ def add_form_scene(
         if position != at:
             notes.append(f"scene number {at} is outside the plan, so it is {position}.")
         at = position
+        new = without_unasked_end_picture(job, new)
         new, note = _scene_photo_this_way(
             job, new, at, require_choice=not saved_without_photo_this_way
         )
@@ -357,6 +370,7 @@ def add_form_scene(
             voice=voice,
             product_checks=(at,),
             photo_checks=(at,),
+            clothes_ad_checks=(at,),
             reused=reused,
             motion_warning_for=at,
         )
@@ -416,7 +430,7 @@ def _scene_index(scenes: Sequence[Scene], number: int) -> int:
 def needs_photo_check(before: ScenePlan | None, after: ScenePlan) -> bool:
     """A shot is asked which photo shows it when it is new, its view changed or its answer
     changed; a shot that keeps its view and answer, such as a retime, is not asked again."""
-    if before is None or _changed_product_view(before, after):
+    if before is None or changed_product_view(before, after):
         return True
     return (
         getattr(before, "photo_showing_shot", None),
@@ -424,7 +438,18 @@ def needs_photo_check(before: ScenePlan | None, after: ScenePlan) -> bool:
     ) != (getattr(after, "photo_showing_shot", None), getattr(after, "draw_reason", ""))
 
 
-def _changed_product_view(before: ScenePlan, after: ScenePlan) -> bool:
+def needs_clothes_ad_boxes(before: ScenePlan | None, after: ScenePlan) -> bool:
+    """A clothes ad's shot says its distance and its end picture when it is new or planned
+    again. One planned before the box existed isn't asked while its view stays the same."""
+    return (
+        before is None
+        or changed_product_view(before, after)
+        or getattr(before, "ends_on_end_picture", None) is not None
+        or getattr(after, "ends_on_end_picture", None) is not None
+    )
+
+
+def changed_product_view(before: ScenePlan, after: ScenePlan) -> bool:
     fields = ("on_screen", "shows", "start_photo", "saved_person_in_shot", *PRODUCT_FRAME_CHOICES)
     return any(
         (getattr(before, field, None) or None) != (getattr(after, field, None) or None)
@@ -471,6 +496,7 @@ def scene_plan(scene: Scene) -> ScenePlan:
                 "speaker": scene.speaker,
                 "product_setting": scene.product_setting,
                 "distance": scene.distance or None,
+                "ends_on_end_picture": scene.ends_on_end_picture or None,
                 "photo_showing_shot": photo_showing_shot_saved(scene.photo_showing_shot),
                 "photo_this_way": photo_showing_shot_saved(scene.planned_product_photo),
                 "draw_reason": scene.draw_reason,
@@ -491,6 +517,7 @@ def _check_form(
     voice: str | None = None,
     product_checks: tuple[int, ...] = (),
     photo_checks: tuple[int, ...] = (),
+    clothes_ad_checks: tuple[int, ...] = (),
     reused: tuple[int, ...] = (),
     motion_warning_for: int | None = None,
 ) -> CheckedPlan:
@@ -530,6 +557,7 @@ def _check_form(
             product_shot_problems(scenes, library, checking=product_checks, reused=reused)
         )
     checked.problems.extend(real_photo_first_problems(scenes, checking=photo_checks, reused=reused))
+    checked.problems.extend(clothes_ad_shot_problems(job, scenes, checking=clothes_ad_checks))
     if person is not None and saved_person is not None and saved_person != person:
         checked.warnings.append("The ad already has a saved person. Change it with remake_person.")
     if voice and saved_voice and voice.strip() != saved_voice:

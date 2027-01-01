@@ -89,7 +89,14 @@ One Producer handles every chat. New chats use Claude Opus 5.5 by default and ca
    planned at 2.5 seconds for a look and 1.5 to 2 for a close shot or a proof, as one movement that
    is already going. The strongest look is the key moment,
    and the music has a clear, steady beat. Its people note asks for a movement that goes on through
-   the whole shot. The saved plan's reply adds one tip: in every picture request, say in the same
+   the whole shot. Every shot of a clothes ad also says two things, and the plan, a changed shot or
+   an added shot without them is sent back (`jobs/plan_checks.py:clothes_ad_shot_problems`): its
+   `distance` (wide, close or detail), with or without a person, and `ends_on_end_picture` (yes or
+   no). A shot planned before the second box has it blank, which means not said. The
+   picture of a person's shot that says both is not drawn from its distance, so changing it keeps
+   the footage (`jobs/models.py:Scene.drawn_frame_choices`). Each step saves both
+   (`SceneStep.said_boxes`), and an earlier version brings them back. Other ads are not asked the second box. The saved
+   plan's reply adds one tip: in every picture request, say in the same
    words where the clothes end on the body and what else the person wears. A picked try-on keeps
    its own two notes and its own tip. A card saved while its shots still named pictures repeats those numbers
    shot by shot before the list ([Story first](adr/0053-write-the-story-first-and-pick-pictures-at-the-plan.md)).

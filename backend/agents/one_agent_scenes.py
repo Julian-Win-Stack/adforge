@@ -59,7 +59,7 @@ from jobs.picture_rules import (
     SIDE_RULE,
 )
 from jobs.plan_form import PHOTO_DETAIL_FACT, REAL_PRODUCT_FACT, CastName
-from jobs.scene_look import setting_line
+from jobs.scene_look import distance_line, setting_line
 from jobs.scene_paths import can_redraw_shop_model
 
 from . import (
@@ -210,6 +210,7 @@ def run_inputs(scene: Scene) -> dict[str, Any]:
     return {
         **lifecycle._row(scene),
         **{field: getattr(scene, field) for field in (*PLAN_CHOICES, *PRODUCT_FRAME_CHOICES)},
+        "ends_on_end_picture": scene.ends_on_end_picture,
     }
 
 
@@ -1099,8 +1100,8 @@ def draw(step: SceneStep) -> ProducedItem:
         description += f"\n{MUST_BE_SEEN_LINE} {seen}"
     if setting := setting_line(step.scene):
         description += f"\n{setting}"
-    if step.scene.distance:
-        description += f"\nShot distance: {step.scene.distance}."
+    if distance := distance_line(step.scene):
+        description += f"\n{distance}"
     return draw_starting_picture(
         step.tool_call,
         ProsePicture(description=description),

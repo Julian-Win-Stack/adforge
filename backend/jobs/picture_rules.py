@@ -6,6 +6,7 @@ from .clothes_ad_notes import (
     CLOTHES_AD_BEFORE_IDEAS,
     DEC29_CLOTHES_AD_BEFORE_IDEAS,
     DEC31_CLOTHES_AD_BEFORE_IDEAS,
+    JAN1_CLOTHES_AD_BEFORE_IDEAS,
     with_one_change,
 )
 from .try_on_notes import TRY_ON_BEFORE_IDEAS
@@ -353,6 +354,9 @@ BEFORE_IDEAS = (
 )
 # In place of BEFORE_IDEAS when the page sells clothes a person wears.
 CLOTHES_BEFORE_IDEAS = f"{BEFORE_IDEAS}\n{CLOTHES_AD_BEFORE_IDEAS}"
+# Sent until each shot said its distance and whether it ends on an end picture. Kept for saved
+# chats.
+JAN1_CLOTHES_BEFORE_IDEAS = f"{BEFORE_IDEAS}\n{JAN1_CLOTHES_AD_BEFORE_IDEAS}"
 # Sent until the close shot kept the body under the detail in place. Kept for saved chats.
 DEC31_CLOTHES_BEFORE_IDEAS = f"{BEFORE_IDEAS}\n{DEC31_CLOTHES_AD_BEFORE_IDEAS}"
 # Sent until the clothes ad's shots got longer. Kept for saved chats.
@@ -361,6 +365,7 @@ DEC29_CLOTHES_BEFORE_IDEAS = f"{BEFORE_IDEAS}\n{DEC29_CLOTHES_AD_BEFORE_IDEAS}"
 # BEFORE_IDEAS first keeps the old text of each clothes closing here.
 OLD_CLOTHES_BEFORE_IDEAS = f"{BEFORE_IDEAS}\n{TRY_ON_BEFORE_IDEAS}"
 OLD_BEFORE_IDEAS_ALL = (
+    JAN1_CLOTHES_BEFORE_IDEAS,
     DEC31_CLOTHES_BEFORE_IDEAS,
     DEC29_CLOTHES_BEFORE_IDEAS,
     OLD_CLOTHES_BEFORE_IDEAS,

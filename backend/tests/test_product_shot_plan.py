@@ -80,11 +80,13 @@ def test_a_plain_photo_start_asks_for_its_place_and_light_and_a_drawn_scene_keep
     assert "Fill product_setting" not in results_of("write_plan")[-1]
     producer.told(
         "Draw the shot in a place.",
-        ("write_plan", free_plan(product_scene())),
+        ("write_plan", free_plan(product_scene(ends_on_end_picture="yes"))),
         "The plan is saved.",
     )
     assert results_of("write_plan")[-1].startswith("Saved 1 scene")
     assert job.scenes.get().product_setting == SETTING
+    # Only a clothes ad keeps an answer in this box.
+    assert job.scenes.get().ends_on_end_picture == ""
 
 
 def test_a_drawn_product_shot_names_the_shop_photo_that_shows_it(
