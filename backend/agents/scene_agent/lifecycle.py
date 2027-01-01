@@ -25,6 +25,7 @@ from jobs.models import (
     SceneStep,
 )
 
+from . import turn_sheet
 from .media import judge_words, new_clip_frames, sent_list_words
 
 TURNS = "take_turn"
@@ -226,6 +227,9 @@ def _told(
         words.append("It fails.")
     else:
         words.append("You may keep this clip.")
+    turned, sheet = turn_sheet.told(row.clip, label)
+    words += turned
+    pictures += sheet
     return ToolResult("\n".join(words) + tries_used(window.pk, clip_limit=clip_limit), pictures)
 
 

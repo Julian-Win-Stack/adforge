@@ -252,6 +252,18 @@ def test_a_product_clip_fills_blank_movement_for_a_pinned_frame(
     [sent] = handoffs("make_broll_clip")
     assert DEFAULT_PRODUCT_MOVEMENT in sent["prompt"]
 
+    # A hand in the shot may be what moves: no default, and no refusal.
+    job = Job.objects.get()
+    assert job.chosen_plan is not None
+    job.chosen_plan["plan_detail"]["scenes"][0]["hands"] = "A hand rests on the table."
+    job.save(update_fields=["chosen_plan"])
+    producer.told(
+        "Film it with the hand moving.",
+        film(product_movement="A hand raises the mug.", move="push in", close_frame=preview.pk),
+        "Filming again.",
+    )
+    assert results_of("film")[-1].startswith("Started filming")
+
 
 def test_repeating_the_same_photo_and_distance_is_advice(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str

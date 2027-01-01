@@ -544,6 +544,15 @@ CLIP_MOTION_OK: dict[str, Any] = {
 }
 
 
+NO_TURN: dict[str, Any] = {
+    "faces_in_the_pictures": "The front faces the camera.",
+    "faces_in_the_clip": "The front faces the camera throughout.",
+    "answer": "no",
+    "second": None,
+    "what": "It stays front-facing.",
+}
+
+
 def asked_with(fake_model: FakeModel, *purposes: str) -> list[ModelRequest[Any]]:
     """Every request the clip judge is sent for `purposes`, in the order sent, each answered
     as by default."""
@@ -553,6 +562,7 @@ def asked_with(fake_model: FakeModel, *purposes: str) -> list[ModelRequest[Any]]
             "seconds": [],
             "what": "Nothing passes through anything solid.",
         },
+        "check_clip_turn": lambda _: NO_TURN,
         "check_clip_references": lambda _: REFERENCES_ENOUGH,
         "check_clip_product": lambda _: CLIP_PRODUCT_OK,
     }
@@ -947,6 +957,7 @@ def fake_model(
         "check_clip_pass_through",
         lambda _: {"answer": "no", "seconds": [], "what": "Nothing passes through anything solid."},
     )
+    fake.answer_unscripted("check_clip_turn", lambda _: NO_TURN)
     # A product video's watcher sees the product and nothing else in it, unless a test says.
     fake.answer_unscripted("watch_video", lambda _: NOTHING_WATCHED)
     for purpose in ("find_frame_words", "find_photo_words"):
@@ -1426,6 +1437,7 @@ SENT_LIST_JUDGED = [
     "check_clip_references",
     "check_clip_product",
     "check_clip_pass_through",
+    "check_clip_turn",
 ]
 # First clips and remakes run the same checks (#693).
 FIRST_CLIP_JUDGED = SENT_LIST_JUDGED

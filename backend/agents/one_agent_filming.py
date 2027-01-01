@@ -365,8 +365,9 @@ class FilmScene(AdTool):
     product_movement: str = Field(
         default="",
         description="For a product shot, name what visibly moves besides the camera while the "
-        "product stays still. In a pinned push in or pull back, describe only movement in the "
-        "light or background.",
+        "product stays still. In a pinned push in or pull back of a product alone, describe only "
+        "movement in the light or background. With a person or a hand in the shot, write what "
+        "moves in the actions box.",
     )
     owner_shot_quote: str = Field(default="", description=owner_shot_quote_help("description"))
     picture: int | None = Field(
@@ -507,13 +508,20 @@ class FilmScene(AdTool):
                     quote_left_out = product_shot_request.left_out(self.owner_shot_quote, quoted)
                     permission = quoted | scene.owner_shot_permissions
                     movement = self.product_movement.strip()
-                    if not movement and not permission & ShotPermission.STILL_MOTION:
+                    # A person in the frame has to look alive, so what moves is theirs to choose.
+                    alone = not one_agent_note.is_people_shot(scene)
+                    if alone and not movement and not permission & ShotPermission.STILL_MOTION:
                         # Saved on the call, so the background step films the same movement.
                         movement = DEFAULT_PRODUCT_MOVEMENT
                         call.arguments = {**call.arguments, "product_movement": movement}
                         call.save(update_fields=["arguments"])
                         changes.append(f"Code filled product_movement: '{movement}'")
-                    if movement and self.move != "action" and not pinned_product_motion(movement):
+                    if (
+                        alone
+                        and movement
+                        and self.move != "action"
+                        and not pinned_product_motion(movement)
+                    ):
                         raise Refused(
                             "For a pinned move, put movement in the light or background. "
                             "Use an action shot if anything in the foreground moves."
@@ -872,7 +880,8 @@ def _film_prompt(
     if one_agent_note.shows_product_only(scene) and (
         tool.product_movement.strip() or tool.move != "action"
     ):
-        keep.append(product_clip_direction(tool.move, tool.product_movement))
+        alone = not one_agent_note.is_people_shot(scene)
+        keep.append(product_clip_direction(tool.move, tool.product_movement, alone=alone))
     session_id = scene.job.session_id
     if pieces and session_id is not None:
         video = scene.job.product.videos.get(position=pieces[0].video)
