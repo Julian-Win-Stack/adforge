@@ -49,6 +49,7 @@ from gateway.types import (
 from jobs.presenter_words import presenter_words
 
 from . import assembly, joined_pages, notices, product_card
+from .clothes_ad import makes_clothes_ad
 from .library import PAGE_VIEW_TIER, VIDEO_API_MOST_PIECE_SECONDS, SentList, sent_list_of
 from .models import AgentFixTry, ProducedItem, Scene, SceneAgentRun, SceneStep
 from .notices import post_left_out_by_the_filter, post_notice, post_refused_by_the_filter
@@ -196,6 +197,15 @@ SHINY_SURFACE_NOT_A_FAULT = (
     "frames or for the rest of the clip. A shiny surface mirrors what is in front of it and "
     "goes dark when the light on it is blocked, so this is the same product on camera, not a "
     "colour change."
+)
+
+# Julian, Dec 31 2026 (#2198): on a clothes ad's wide shot that moves, no retake brings back detail
+# this fine, so failing for it only pushed the Producer to a frozen shot. Told only there
+# (excuses_soft_texture), never on a close shot, where the detail is what the shot shows.
+SOFT_TEXTURE_NOT_A_FAULT = (
+    "Fine texture (an open or fine weave, a small pattern) losing its small detail, so that it "
+    "looks softer, plainer or more even than in the references, while the product's shape, parts, "
+    "colour and number of pieces stay as they are."
 )
 
 PRODUCT_CHECK = f"""\
@@ -685,6 +695,32 @@ def check_words(words: str, *, scene: bool = False, talking: bool = False, gende
     )
 
 
+def excuses_soft_texture(scene: Scene) -> bool:
+    """Whether fine texture going soft is no fault in `scene`'s clip: a clothes ad's wide shot
+    that says it does not end on an end picture."""
+    return (
+        scene.distance == "wide"
+        and scene.ends_on_end_picture == "no"
+        and makes_clothes_ad(scene.job)
+    )
+
+
+def product_question(scene: Scene, *, scene_agent: bool) -> str:
+    """PRODUCT's words for a clip of `scene`; `scene_agent` says its sent list has a starting
+    picture."""
+    words = check_words(
+        PRODUCT_CHECK,
+        scene=scene_agent,
+        talking=scene.kind == Scene.Kind.TALKING,
+        gender=scene.job.person_gender,
+    )
+    if not excuses_soft_texture(scene):
+        return words
+    last_excuse = f"- {SHINY_SURFACE_NOT_A_FAULT}\n"
+    assert words.count(last_excuse) == 1
+    return words.replace(last_excuse, f"{last_excuse}- {SOFT_TEXTURE_NOT_A_FAULT}\n")
+
+
 def _scene_run(step: SceneStep) -> SceneAgentRun | None:
     filmed = AgentFixTry.objects.filter(step=step, agent_fix__is_scene_agent=True).first()
     if filmed is None or filmed.sent is None:
@@ -768,6 +804,8 @@ def _asked_against_sent(
     step: SceneStep, clip: ProducedItem, sent: SentList
 ) -> tuple[dict[str, Any], list[_Answered]]:
     """_judge_against_sent's ruling and every answer it was given."""
+    # Filming takes minutes: the check goes by the shot's boxes as they are now.
+    step.scene.refresh_from_db(fields=["distance", "ends_on_end_picture"])
     pictures = judged_pictures(clip, sent)
     clip.ruling = {"pictures": pictures}
     clip.save(update_fields=["ruling"])
@@ -867,12 +905,7 @@ def _asked_against_sent(
             beside = [Image(label=r["label"], key=r["key"]) for r in sent_references(only)]
         return _Ask(
             "check_clip_product",
-            check_words(
-                PRODUCT_CHECK,
-                scene=sent.starting_picture is not None,
-                talking=talking,
-                gender=job.person_gender,
-            )
+            product_question(step.scene, scene_agent=sent.starting_picture is not None)
             + views
             + left_out,
             SentClipCheckHandoff(ask=ask, **{k: v for k, v in its.items() if k != "order"}),
@@ -989,6 +1022,7 @@ def _sent_ruling_facts(step: SceneStep, clip: ProducedItem) -> dict[str, Any]:
             scene=sent is not None and sent.starting_picture is not None,
             talking=(step.scene.kind == Scene.Kind.TALKING),
             gender=step.scene.job.person_gender,
+            soft_texture=excuses_soft_texture(step.scene),
         ),
         "models": {
             purpose.removeprefix("check_clip_"): catalog.MODEL_FOR_PURPOSE[purpose]
@@ -1575,9 +1609,12 @@ def cut_frames(
     return [(file, round(i / per_second, 2)) for i, file in enumerate(files)]
 
 
-def wording_version(*, scene: bool = False, talking: bool = False, gender: str = "") -> str:
+def wording_version(
+    *, scene: bool = False, talking: bool = False, gender: str = "", soft_texture: bool = False
+) -> str:
     """Version the active checks' words, frame rates, labels, handoffs and answer forms.
-    Talking clips also include the sentence that tells the judge to expect on-camera talking.
+    Talking clips also include the sentence that tells the judge to expect on-camera talking,
+    and `soft_texture` the one that excuses fine texture (excuses_soft_texture).
     """
     told = [
         f"product {PRODUCT_FRAMES_PER_SECOND} frames a second, pass-through, turn and the first "
@@ -1618,4 +1655,6 @@ def wording_version(*, scene: bool = False, talking: bool = False, gender: str =
         ]
     if talking:
         told.append(presenter_words(gender).render(TALKING_SCENE_CONTEXT))
+    if soft_texture:
+        told.append(SOFT_TEXTURE_NOT_A_FAULT)
     return hashlib.sha256("\n".join(told).encode()).hexdigest()[:10]
