@@ -42,8 +42,9 @@ from jobs.job_locks import OWNER_PART_REPAIR_LOCK, one_at_a_time
 from jobs.library import CustomerPhoto, entry
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.picture_rules import PART_STILL_FLAGGED as PART_STILL_FLAGGED
+from jobs.picture_rules import with_picture_answer_detail
 
-from . import one_agent_changes, one_agent_scenes, product_shots, show_pictures
+from . import fix_steps, one_agent_changes, one_agent_scenes, product_shots, show_pictures
 from .loop import Refused, ToolResult, on_hold
 from .models import PRODUCT_SHOT_AGENT, AskedChangeFiling, ToolCall
 from .producer_common import AdTool
@@ -239,6 +240,17 @@ SELF_TOLD = (
     "Code drew nothing for scene {scene}: you chose to draw it yourself. Draw its starting "
     f"picture now. {OUT_OF_DATE}"
 )
+# In place of SELF_TOLD and after NEXT_STEP where the fix steps follow the answer: there the
+# picture can be right and only the video wrong.
+SELF_TOLD_WITH_STEPS = (
+    "Code drew nothing for scene {scene}. If its starting picture is wrong, draw it now: a clip "
+    "filmed from the old one is then out of date. If it is right, go on with the steps."
+)
+ONLY_THE_VIDEO = (
+    "When the look line and the starting picture are both right and only the video is wrong, "
+    f'answer "right" with fix "{SELF}" and say in picture_change what the video got wrong: '
+    "nothing is drawn, and the answer gives the steps to fix the video."
+)
 
 
 def hand_over(scene: Scene, shown: Enlarged) -> tuple[str, list[Image]]:
@@ -286,7 +298,10 @@ def hand_over(scene: Scene, shown: Enlarged) -> tuple[str, list[Image]]:
     if shown.pictures:
         told += f"\n{ENLARGED}"
         pictures.extend(shown.pictures)
-    return f"{told}\n{NEXT_STEP.format(scene=scene.number)}", pictures
+    told += f"\n{NEXT_STEP.format(scene=scene.number)}"
+    if fix_steps.answers_the_owner(scene):
+        told += f" {ONLY_THE_VIDEO}"
+    return told, pictures
 
 
 @dataclass(frozen=True)
@@ -445,6 +460,7 @@ class CheckProductLook(AdTool):
                     filing,
                     scene.plan_print(),
                     timezone.now().isoformat(),
+                    look_line_right=right,
                 )
                 if fixing_part
                 else None
@@ -510,6 +526,7 @@ class CheckProductLook(AdTool):
                 coverage__scene=scene, product_looks_wrong=True, look_checked__isnull=True
             ).update(look_checked=call)
             filing.refresh_from_db()
+            steps = _steps(scene, filing, picture_changes=self.fix != SELF) if right else ""
             starting = None
             if fixed is not None:
                 kept, starting = _keep(scene, fixed, call)
@@ -522,11 +539,13 @@ class CheckProductLook(AdTool):
                 lines.append(product_look.older_look_line(older))
             if self.fix == SELF:
                 # The Producer draws the scene itself, with the tool it chooses: told last.
-                lines.append(SELF_TOLD.format(scene=scene.number))
+                self_told = SELF_TOLD_WITH_STEPS if steps else SELF_TOLD
+                lines.append(self_told.format(scene=scene.number))
             call.result = "\n".join(lines)
             if starting is not None:
                 call.result = one_agent_scenes.with_before_film_fact(scene, call.result)
                 call.result += product_flags.told(starting)
+            call.result = _with_steps(call.result, steps)
             call.answer = "made"
             shown = fixed.shown if fixed else []
             call.pictures = [{"label": each.label, "key": each.key} for each in shown]
@@ -775,6 +794,20 @@ class PartTarget:
     filing: AskedChangeFiling | None
     plan: str
     started_at: str
+    look_line_right: bool = False
+
+
+def _steps(scene: Scene, filing: AskedChangeFiling, *, picture_changes: bool) -> str:
+    """The fix steps an answer that found the look line right gives, in a clothes ad."""
+    if not fix_steps.answers_the_owner(scene):
+        return ""
+    return fix_steps.after_the_look_check(scene, filing, picture_changes=picture_changes)
+
+
+def _with_steps(answer: str, steps: str) -> str:
+    """Put the steps before the guidance that closes a new picture's answer, which is known by
+    being the last text."""
+    return with_picture_answer_detail(answer, steps, separator="\n\n") if steps else answer
 
 
 def _part_is_current(scene: Scene, target: PartTarget) -> bool:
@@ -1061,6 +1094,11 @@ def _repair_locked(
             AskedChangeFiling.objects.filter(
                 coverage__scene=scene, product_looks_wrong=True, look_checked__isnull=True
             ).update(look_checked=call)
+        steps = (
+            _steps(scene, target.filing, picture_changes=True)
+            if target.filing is not None and target.look_line_right
+            else ""
+        )
         if photo is None:
             notices.post_notice(
                 scene.job,
@@ -1070,7 +1108,11 @@ def _repair_locked(
                 scene=scene.number,
             )
             return _part_answer(
-                call, [*lines, PART_NO_PHOTO if owner_message else CHECK_PART_NO_PHOTO]
+                call,
+                [
+                    *lines,
+                    _with_steps(PART_NO_PHOTO if owner_message else CHECK_PART_NO_PHOTO, steps),
+                ],
             )
         photo_record = photo.model_dump(exclude_none=True)
         repair_record = {
@@ -1127,7 +1169,7 @@ def _repair_locked(
         answer += product_flags.told(repaired, after_part_repair=True)
         if still_flagged:
             answer += f"\n\n{PART_STILL_FLAGGED}"
-        return _part_answer(call, [answer], repaired)
+        return _part_answer(call, [_with_steps(answer, steps)], repaired)
 
 
 def _drawn_product(picture: ProducedItem) -> bool:

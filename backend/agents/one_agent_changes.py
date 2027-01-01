@@ -23,8 +23,9 @@ CHECK_LOOK_TOOL = "check_product_look"
 LOOKS_WRONG_BOX = (
     "Is the owner saying the product itself looks wrong in this scene: its shape, parts, "
     "size, colour, how its parts join, or something on it that the real product does not "
-    "have? true or false. A wrong product comes from the look line code adds to every "
-    "drawing, so a yes hands you the look line and the real photos to check first."
+    "have? In a clothes ad, its detail lost or blurred in the video is a yes too. true or "
+    "false. A wrong product comes from the look line code adds to every drawing, so a yes "
+    "hands you the look line and the real photos to check first."
 )
 LOOKS_WRONG_BLANK = (
     "product_looks_wrong is empty. Say true when the owner says the product itself looks "

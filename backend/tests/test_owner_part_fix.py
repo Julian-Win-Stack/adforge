@@ -7,7 +7,7 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from adforge.retry import OutsideServiceDown
-from agents import look_check
+from agents import fix_steps, look_check
 from agents.loop import ToolAnswer
 from agents.loop import _run as run_tool
 from agents.models import ToolCall
@@ -19,8 +19,10 @@ from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from jobs import notices, part_photos, product_look
 from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
+from jobs.picture_rules import split_picture_answer
 
 from .conftest import handoffs, picture, recorded
+from .test_clothes_ad_boxes import CLOTHES_PLAN
 from .test_part_fix import measurements
 from .test_planned_real_pictures import add_picture
 from .test_product_flags import _picture
@@ -105,6 +107,8 @@ def test_the_part_fix_refuses_an_empty_box(scene: Scene, field: str, reason: str
 
 @pytest.mark.parametrize("source", ["cropped", "new_place", "tiny"])
 def test_the_part_fix_keeps_ineligible_pictures_waiting(scene: Scene, source: str) -> None:
+    scene.job.chosen_plan = CLOTHES_PLAN
+    scene.job.save(update_fields=["chosen_plan"])
     [old] = scene.produced.all()
     if source == "tiny":
         scene.job.product.longest_side_mm = 10
@@ -117,6 +121,7 @@ def test_the_part_fix_keeps_ineligible_pictures_waiting(scene: Scene, source: st
 
     reason = look_check.PART_TINY if source == "tiny" else look_check.PART_REAL
     assert answer.kind == "made" and reason in answer.text
+    assert fix_steps.FIX_STEPS not in answer.text
     assert scene.asked_changes.get().filings.get().look_checked is None
     assert not scene.job.model_calls.exists()
 
@@ -137,9 +142,15 @@ def test_the_part_fix_uses_only_the_photo_picked_from_the_shop(
         {**PICTURE_PASSES, "product_same": {"passes": False, "says": "The extra handle remains."}},
     )
     [old] = scene.produced.all()
+    scene.job.chosen_plan = CLOTHES_PLAN
+    scene.job.save(update_fields=["chosen_plan"])
+    scene.saved_person_in_shot = True
+    scene.save(update_fields=["saved_person_in_shot"])
 
     answer = _check(scene)
 
+    # The look line was found right, so a clothes ad's fix steps follow either way.
+    assert fix_steps.FIX_STEPS in answer.text and fix_steps.PICTURE_FIRST in answer.text
     if picked is None:
         assert look_check.PART_NO_PHOTO in answer.text
         assert not handoffs(part_fix.WHOLE_PURPOSE)
@@ -159,8 +170,27 @@ def test_the_part_fix_uses_only_the_photo_picked_from_the_shop(
         assert look_check.END_AGAIN not in answer.text
         assert look_check.PART_STILL_FLAGGED in answer.text
         assert product_flags.flagged(scene) == [repaired]
+        # The guidance before filming still closes the answer, after the picture.
+        body, closing = split_picture_answer(answer.text)
+        assert closing and fix_steps.FIX_STEPS in body
         assert product_flags.FIRST_FLAG_FACT not in answer.text
         assert recorded(api, session_id, kind=notices.PART_FIX_STILL_FLAGGED.name)
+
+
+def test_a_part_fix_that_changes_the_look_line_gets_no_steps(
+    scene: Scene, fake_model: FakeModel
+) -> None:
+    scene.job.chosen_plan = CLOTHES_PLAN
+    scene.job.save(update_fields=["chosen_plan"])
+    scene.job.product.product_look_status = "ready"
+    scene.job.product.save(update_fields=["product_look_status"])
+    add_picture(scene)
+    fake_model.respond(part_photos.PURPOSE, {"number": None})
+
+    answer = _check(scene, look_line=[{"part": "parts", "text": "a cup and one handle"}])
+
+    assert look_check.PART_NO_PHOTO in answer.text
+    assert fix_steps.FIX_STEPS not in answer.text
 
 
 def test_two_product_flags_prevent_a_paid_owner_part_fix(
