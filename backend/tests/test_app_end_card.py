@@ -160,10 +160,13 @@ def test_a_card_change_needs_the_owners_words_and_stays_through_later_pages(
     Message.objects.create(
         session=ready.session,
         role=Message.Role.USER,
-        text="Love it. Can the button say Buy today instead?",
+        text="Love it. Can the button say Buy today instead? And show our rating.",
         seq=1000,
     )
-    _write(ready, "<p>Over the shot</p>", "Hand-poured in small batches.")
+    ready.product.selling_facts["rating"] = "1.5/5; 2 reviews"
+    ready.product.save(update_fields=["selling_facts"])
+    answer = _write(ready, "<p>Over the shot</p>", "Hand-poured in small batches.")
+    assert "2 reviews" not in answer and "2 reviews" not in drawn[-1][1]
 
     with pytest.raises(Refused):
         _change(ready, "make the button say Buy today", {"part": "button", "do": "set", "to": "x"})
@@ -192,6 +195,17 @@ def test_a_card_change_needs_the_owners_words_and_stays_through_later_pages(
     ready.refresh_from_db()
     assert ready.end_card_changes == {}
     assert ready.words_page is not None and "Shop now" in ready.words_page["html"]
+
+    # The owner's words show a rating the app left off.
+    answer = _change(ready, "show our rating", {"part": "rating", "do": "put_back"})
+    ready.refresh_from_db()
+    assert ready.words_page is not None and "1.5/5 · 2 reviews" in ready.words_page["html"]
+    assert "the rating “1.5/5 · 2 reviews”" in answer
+
+    ready.product.selling_facts["rating"] = ""
+    ready.product.save(update_fields=["selling_facts"])
+    answer = _change(ready, "show our rating", {"part": "rating", "do": "put_back"})
+    assert "no rating: the product page gives none" in answer
 
 
 @pytest.mark.django_db(transaction=True)
@@ -527,6 +541,44 @@ def test_a_card_change_the_card_cannot_take_is_refused(change: dict[str, str]) -
 )
 def test_a_card_change_the_card_can_take_passes(change: dict[str, str]) -> None:
     _check(CardChange.model_validate(change), ASSETS, CUSTOMER)
+
+
+@pytest.mark.parametrize(
+    ("rating", "on_card"),
+    [
+        ("4/5; 5 reviews", "4/5 · 5 reviews"),
+        ("4.8; 1200 reviews", "4.8 · 1200 reviews"),
+        ("8/10; 5 reviews", "8/10 · 5 reviews"),
+        ("3.9/5; 900 reviews", ""),
+        ("5/5; 4 reviews", ""),
+        ("5/5; 1 review", ""),
+        ("7.9/10; 50 reviews", ""),
+        ("9.2; 50 reviews", ""),
+        ("0/0; 50 reviews", ""),
+        ("4.8/5; review count not on the page", ""),
+        ("not on the page; 12 reviews", ""),
+        ("", ""),
+        (None, ""),
+    ],
+)
+def test_the_card_shows_the_rating_only_at_four_of_five_with_five_reviews(
+    rating: str | None, on_card: str
+) -> None:
+    assert end_card_example._card_rating(rating, {}) == on_card
+
+
+@pytest.mark.parametrize(
+    ("rating", "saved", "on_card"),
+    [
+        ("4.8/5; 1200 reviews", "", ""),
+        ("1.5; 2 reviews", end_card_example.SHOWN, "1.5 · 2 reviews"),
+        ("4.8/5; review count not on the page", end_card_example.SHOWN, "4.8/5"),
+        ("not on the page; 12 reviews", end_card_example.SHOWN, "12 reviews"),
+        ("", end_card_example.SHOWN, ""),
+    ],
+)
+def test_the_owners_words_win_over_the_rating_rule(rating: str, saved: str, on_card: str) -> None:
+    assert end_card_example._card_rating(rating, {"rating": saved}) == on_card
 
 
 def test_a_whole_card_is_the_producers_html_timed_to_the_end_card() -> None:

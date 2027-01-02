@@ -24,6 +24,7 @@ from . import (
     notices,
     on_screen_check,
     product_options,
+    selling_facts,
     words_card,
     words_page,
 )
@@ -69,8 +70,10 @@ PARTS = (
 )
 # Parts that can be hidden; the rest can only be set or put back.
 HIDEABLE = frozenset((PRICE, RATING, BUTTON, WEBSITE, LOGO))
-# Parts whose only change is to hide them.
+# Parts that take no `to`: they can only be hidden or put back.
 HIDE_ONLY = frozenset((RATING, WEBSITE, LOGO))
+# Saved for the rating when the owner asked for it, so it shows however weak it is.
+SHOWN = "shown"
 COLOURS = frozenset((GROUND_COLOUR, WORDS_COLOUR, BUTTON_COLOUR))
 
 _BOTTOM_STRIP = assembly.FRAME_HEIGHT - assembly.SAFE_BOTTOM
@@ -353,6 +356,16 @@ def _wrapped(html: str) -> str:
     )
 
 
+def _card_rating(rating: object, changes: dict[str, str]) -> str:
+    """The rating as the card shows it, or "". A weak one stays off (Julian, Dec 25 2026), and
+    the owner's words win either way."""
+    if not isinstance(rating, str):
+        return ""
+    if not (changes[RATING] if RATING in changes else selling_facts.strong_rating(rating)):
+        return ""
+    return " · ".join(part for part in rating.split("; ") if selling_facts.NOT_ON_PAGE not in part)
+
+
 def app_card(job: Job, *, keep_photo: bool = True) -> AppCard:
     """Draw this ad's end card: the best eligible photo of the product option, its name, fact
     line, price, rating, Shop now button, website and logo, with the saved changes applied.
@@ -389,14 +402,11 @@ def app_card(job: Job, *, keep_photo: bool = True) -> AppCard:
     ink = changes.get(WORDS_COLOUR) or ink
     accent = changes.get(BUTTON_COLOUR) or accent
     logo_html = "" if LOGO in changes else _logo(job, assets, light_ink=_light(ink))
-    rating = job.product.selling_facts.get("rating")
     texts = {
         NAME: changes.get(NAME) or job.product.product_name,
         FACT: changes.get(FACT, job.end_card_line),
         PRICE: changes.get(PRICE, ad_words.display_card_price(job)),
-        RATING: ""
-        if RATING in changes or not isinstance(rating, str)
-        else rating.replace("; ", " · "),
+        RATING: _card_rating(job.product.selling_facts.get("rating"), changes),
         BUTTON: changes.get(BUTTON, "Shop now"),
         WEBSITE: "" if WEBSITE in changes else assembly.website_of(job.product.product_url),
     }
@@ -444,6 +454,8 @@ def app_card(job: Job, *, keep_photo: bool = True) -> AppCard:
     ]
     if not texts[FACT]:
         shows.append("no fact line yet: write_words_page sets it")
+    if changes.get(RATING) == SHOWN and not texts[RATING]:
+        shows.append("no rating: the product page gives none")
     return AppCard(html, tuple(line for line in shows if line))
 
 
@@ -524,7 +536,8 @@ def told(card: AppCard, changes: dict[str, str] | None) -> str:
     saved = (
         " Changes saved with the owner's words: "
         + "; ".join(
-            f"{part.replace('_', ' ')} {'hidden' if value == '' else 'set'}"
+            f"{part.replace('_', ' ')} "
+            f"{'hidden' if value == '' else 'put back' if value == SHOWN else 'set'}"
             for part, value in changes.items()
         )
         + "."
