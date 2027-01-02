@@ -19,7 +19,7 @@ from accounts.emails import send_to_staff
 from chat.models import Session, SharedVideo
 from jobs.models import Job, Product
 
-from . import stuck_alerts, timeline
+from . import mailed_video, stuck_alerts, timeline
 from .models import Row, SharedAnswer
 
 if TYPE_CHECKING:
@@ -60,7 +60,8 @@ def send(answer_id: int) -> None:
         answer.save(update_fields=["mailed_answer", "mailed_text"])
     if settings.ACTIVITY_ALERTS:
         subject, lines = _write(answer, before, told_text)
-        send_to_staff(subject=subject, lines=lines)
+        video = mailed_video.of(answer.shared_video.attachment)
+        send_to_staff(subject=subject, lines=lines, video=video)
 
 
 def send_missed(*, now: datetime | None = None) -> None:

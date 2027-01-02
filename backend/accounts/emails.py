@@ -5,6 +5,8 @@ go through Resend's SMTP when RESEND_API_KEY is set (adforge/settings.py), and a
 otherwise."""
 
 import logging
+from dataclasses import dataclass
+from email.message import MIMEPart
 from html import escape
 
 from django.conf import settings
@@ -38,6 +40,22 @@ COULD_NOT_SEND = "Couldn't send the email. Try again in a minute."
 # When the app last sent an email, and last failed to, for the health page (activity/health.py).
 LAST_SENT = "accounts:mail-last-sent"
 LAST_FAILED = "accounts:mail-last-failed"
+
+
+@dataclass(frozen=True)
+class EmailVideo:
+    """A video an email to staff shows: a still in its text, and the file attached, which a
+    phone's mail app plays at a tap. `data` is None for a file too big to attach."""
+
+    name: str
+    data: bytes | None
+    still: bytes
+
+    @property
+    def line(self) -> str:
+        if self.data is None:
+            return "The video is too big to attach. Watch it in the chat."
+        return "The video is attached. Tap it to play."
 
 
 class CouldNotSend(Exception):
@@ -165,19 +183,50 @@ def _staff_addresses() -> list[str]:
     )
 
 
-def send_to_staff(*, subject: str, lines: list[str]) -> None:
-    """Emails staff (_staff_addresses). Outside the daily limits above: the app owner must
-    get these. A failure is logged, not raised."""
+def send_to_staff(*, subject: str, lines: list[str], video: EmailVideo | None = None) -> None:
+    """Emails staff (_staff_addresses), with `video` under the lines when given. Outside the
+    daily limits above: the app owner must get these, so one that won't go with its video goes
+    without. A failure is logged, not raised."""
     staff = _staff_addresses()
     if not staff:
         return
     text = "\n\n".join(lines) + "\n"
     html = "".join(f"<p>{escape(line)}</p>" for line in lines)
     for to in staff:
+        if video is not None:
+            try:
+                _with_video(subject, text, html, to, video).send(using="with_video")
+            except Exception:
+                logger.exception("Couldn't send the staff email %r with its video", subject)
+            else:
+                _noted(True)
+                continue
         try:
             _send_mail(subject, text, settings.DEFAULT_FROM_EMAIL, [to], html_message=html)
         except Exception:
             logger.exception("Couldn't send the staff email %r", subject)
+
+
+def _with_video(
+    subject: str, text: str, html: str, to: str, video: EmailVideo
+) -> EmailMultiAlternatives:
+    """The email with the video's still at the end of its text, and the video attached."""
+    message = EmailMultiAlternatives(
+        subject, f"{text}\n{video.line}\n", settings.DEFAULT_FROM_EMAIL, [to]
+    )
+    message.attach_alternative(
+        f"{html}<p>{escape(video.line)}</p>"
+        '<p><img src="cid:still" width="240" alt="The start of the video"></p>',
+        "text/html",
+    )
+    still = MIMEPart()
+    still.set_content(
+        video.still, "image", "jpeg", disposition="inline", filename="still.jpg", cid="<still>"
+    )
+    message.attach(still)
+    if video.data is not None:
+        message.attach(video.name, video.data, "video/mp4")
+    return message
 
 
 def send_to_shop(to: str, *, subject: str, body: str) -> None:

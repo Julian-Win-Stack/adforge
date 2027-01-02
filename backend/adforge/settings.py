@@ -3,6 +3,7 @@ import sys
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 import dj_database_url
 import django_stubs_ext
@@ -156,23 +157,26 @@ DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "AdForge <hello@adforg
 # calls to /api/auth/stripe-webhook/ (accounts/payments.py).
 STRIPE_SECRET_KEY = os.environ.get("STRIPE_SECRET_KEY", "")
 STRIPE_WEBHOOK_SECRET = os.environ.get("STRIPE_WEBHOOK_SECRET", "")
-MAILERS = {
-    "default": (
-        {
-            "BACKEND": "django.core.mail.backends.smtp.EmailBackend",
-            "OPTIONS": {
-                "host": "smtp.resend.com",
-                "port": 587,
-                "use_tls": True,
-                "username": "resend",
-                "password": RESEND_API_KEY,
-                "timeout": 10,
-            },
-        }
-        if RESEND_API_KEY
-        else {"BACKEND": "django.core.mail.backends.console.EmailBackend"}
-    )
-}
+
+
+def _mailer(timeout: int) -> dict[str, Any]:
+    if not RESEND_API_KEY:
+        return {"BACKEND": "django.core.mail.backends.console.EmailBackend"}
+    return {
+        "BACKEND": "django.core.mail.backends.smtp.EmailBackend",
+        "OPTIONS": {
+            "host": "smtp.resend.com",
+            "port": 587,
+            "use_tls": True,
+            "username": "resend",
+            "password": RESEND_API_KEY,
+            "timeout": timeout,
+        },
+    }
+
+
+# "with_video" is for the worker's emails that carry an ad: Resend answers a big one slowly.
+MAILERS = {"default": _mailer(10), "with_video": _mailer(60)}
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
     {
