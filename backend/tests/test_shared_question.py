@@ -2,9 +2,11 @@
 whoever opens a link made from a staff account's session. Who is asked, what is kept, and the
 one email staff get about each answer."""
 
+import io
 from datetime import timedelta
 from typing import Any
 
+import PIL.Image
 import pytest
 from django.contrib.auth.models import AnonymousUser, User
 from django.core import mail
@@ -12,14 +14,26 @@ from django.utils import timezone
 from pytest_django import DjangoCaptureOnCommitCallbacks, Settings
 from rest_framework.test import APIClient
 
-from activity import answer_mail, box_steps, shared_question, staff_looks, tasks, timeline
+from accounts import emails
+from activity import (
+    answer_mail,
+    box_steps,
+    mailed_video,
+    shared_question,
+    staff_looks,
+    tasks,
+    timeline,
+)
 from activity.models import Row, SharedAnswer, StaffViewer
+from adforge import file_store
 from chat import messages
 from chat.models import Attachment, Message, Session, SharedVideo
 from jobs.models import Job, Product
 from outreach import chats
 from outreach import tasks as outreach_tasks
 from outreach.models import Mailbox, OutreachThread, ShopChat, ShopLink
+
+from .conftest import a_video
 
 pytestmark = pytest.mark.django_db
 
@@ -516,6 +530,63 @@ def test_the_email_says_how_far_and_that_they_downloaded(julian: User) -> None:
     answer_mail.send(kept.pk)
 
     assert "Ad 2: watched 1 time, to 0:09 of 0:22. Downloaded: yes." in mail.outbox[0].body
+
+
+def test_the_email_shows_the_video_and_carries_it(julian: User) -> None:
+    shared = link(julian)
+    ad = a_video(90, 160, sound=True)
+    file_store.keep_as(shared.attachment.file, ad)
+    kept, _ = shared_question.save(shared, VIEWER, WRONG)
+    answer_mail.send(kept.pk)
+
+    (sent,) = mail.outbox
+    still, video = sent.message().iter_attachments()
+    html = sent.message().get_body(("html",))
+    assert html is not None
+    assert still["Content-ID"] == "<still>"
+    assert 'src="cid:still"' in html.get_content()
+    assert PIL.Image.open(io.BytesIO(still.get_content())).size == (90, 160)
+    assert (video.get_filename(), video.get_content_type()) == ("Ad 2.mp4", "video/mp4")
+    assert video.get_content() == ad
+    assert "The video is attached. Tap it to play." in sent.body
+
+
+def test_a_video_too_big_to_attach_is_only_shown(monkeypatch: pytest.MonkeyPatch) -> None:
+    file_store.keep_as("ads/ad.mp4", a_video(90, 160, sound=True))
+    monkeypatch.setattr(mailed_video, "MOST_BYTES", 10)
+
+    shown = mailed_video.of(Attachment(file="ads/ad.mp4", ad=2))
+
+    assert shown is not None
+    assert (shown.data, shown.still[:2]) == (None, b"\xff\xd8")
+    assert "too big to attach" in shown.line
+
+
+@pytest.mark.parametrize("kept_file", [None, b"not a video"])
+def test_a_video_that_cannot_be_read_is_left_out(kept_file: bytes | None) -> None:
+    if kept_file is not None:
+        file_store.keep_as("ads/ad.mp4", kept_file)
+
+    assert mailed_video.of(Attachment(file="ads/ad.mp4", ad=2)) is None
+
+
+def test_an_email_refused_with_its_video_goes_without(monkeypatch: pytest.MonkeyPatch) -> None:
+    send, tried = mail.EmailMultiAlternatives.send, []
+
+    def refuses_videos(message: Any, *args: Any, using: str | None = None, **kw: Any) -> int:
+        tried.append(using)
+        if using == "with_video":
+            raise OSError("too slow")
+        return send(message, *args, using=using, **kw)
+
+    monkeypatch.setattr(mail.EmailMultiAlternatives, "send", refuses_videos)
+    emails.send_to_staff(
+        subject="s", lines=["l"], video=emails.EmailVideo("Ad 1.mp4", b"video", b"still")
+    )
+
+    (sent,) = mail.outbox
+    assert tried == ["with_video", None]
+    assert (sent.body, sent.attachments) == ("l\n", [])
 
 
 def test_an_answer_over_a_day_old_is_never_mailed(julian: User) -> None:

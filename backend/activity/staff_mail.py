@@ -16,9 +16,10 @@ from django.contrib.auth.models import User
 from django.db.models import QuerySet
 from django.utils import timezone
 
-from accounts.emails import send_to_staff
+from accounts.emails import EmailVideo, send_to_staff
+from chat.ad_links import newest_shown
 
-from . import in_the_app, post_question, stuck_alerts, timeline
+from . import in_the_app, mailed_video, post_question, stuck_alerts, timeline
 from .models import Mailed, PostAnswer
 
 SIGNED_UP = "signed_up"
@@ -37,13 +38,14 @@ def mail_once(
     *,
     subject: str,
     lines: list[str],
+    video: EmailVideo | None = None,
     now: datetime | None = None,
 ) -> bool:
-    """Emails staff `subject` and `lines` unless the email (`user`, `kind`, `key`) went
+    """Emails staff `subject`, `lines` and `video` unless the email (`user`, `kind`, `key`) went
     before; True when it went now. Safe against a second worker or a retry."""
     if not stuck_alerts.claim(user, kind, key, sent=True, now=now or timezone.now()):
         return False
-    send_to_staff(subject=subject, lines=lines)
+    send_to_staff(subject=subject, lines=lines, video=video)
     return True
 
 
@@ -58,7 +60,8 @@ def send_due(*, now: datetime | None = None) -> None:
             stuck_alerts.claim(user, kind, key, sent=False, now=now)
             continue
         subject, lines = _email(user, kind, about, now)
-        mail_once(user, kind, key, subject=subject, lines=lines, now=now)
+        video = _video(about.answer) if about.answer else None
+        mail_once(user, kind, key, subject=subject, lines=lines, video=video, now=now)
 
 
 @dataclass(frozen=True)
@@ -126,6 +129,14 @@ def _email(user: User, kind: str, about: _About, now: datetime) -> tuple[str, li
     if about.chat is not None:
         lines.append(f"The chat: {base}/chats/{about.chat}")
     return subject, lines
+
+
+def _video(answer: PostAnswer) -> EmailVideo | None:
+    """The ad the answer is about, as its chat showed it when they answered: it
+    may have been remade before the email goes."""
+    until = answer.why_sent_at or answer.answered_at
+    shown = newest_shown(answer.session, [answer.job_id], until=until).get(answer.job_id)
+    return mailed_video.of(shown) if shown else None
 
 
 def _post_answer_email(

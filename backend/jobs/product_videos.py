@@ -28,7 +28,7 @@ from django.conf import settings
 from PIL import Image
 
 from adforge import file_store
-from adforge.media import VIDEO_FILE_ONLY, playback_audio_stream
+from adforge.media import VIDEO_FILE_ONLY, frame_jpeg, playback_audio_stream
 from adforge.retry import OutsideServiceDown
 from chat.models import Message
 from gateway.gateway import IMAGE_TYPES
@@ -447,8 +447,8 @@ def _look_at(file: Path) -> _Looked | None:
         duration = file_duration(file)
         if duration is None:
             return None
-        first = _frame(file, first_frame_time(duration))
-        frames = [_frame(file, at) for at in frame_times(duration)]
+        first = frame_jpeg(file, first_frame_time(duration))
+        frames = [frame_jpeg(file, at) for at in frame_times(duration)]
     except RuntimeError, subprocess.TimeoutExpired:
         return None
     return _Looked(duration, first, frames)
@@ -494,7 +494,7 @@ def frames_of(video: ProductVideo, seconds: Sequence[float]) -> list[bytes]:
     with tempfile.TemporaryDirectory() as folder:
         file = Path(folder) / f"video{Path(video.file).suffix}"
         file_store.copy_to(video.file, file)
-        return [_frame(file, frame_second(video, second)) for second in seconds]
+        return [frame_jpeg(file, frame_second(video, second)) for second in seconds]
 
 
 @dataclass(frozen=True)
@@ -582,7 +582,7 @@ def _sharpest_frame(
                     best = (score, at, picture)
         if best is not None:
             return round(best[1], 6), best[2]
-    return target, _frame(source, target)
+    return target, frame_jpeg(source, target)
 
 
 def sound_of(video: ProductVideo) -> str | None:
@@ -610,21 +610,6 @@ def sound_from_file(file: Path, key: str) -> str | None:
         check=True,
     )
     return file_store.save(key, audio.read_bytes())
-
-
-def _frame(file: Path, at: float) -> bytes:
-    """The frame `at` seconds into the video, as a JPEG."""
-    ran = subprocess.run(
-        [settings.FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", f"{at:g}"]
-        + [*VIDEO_FILE_ONLY, "-i", str(file), "-frames:v", "1", "-f", "image2"]
-        + ["-vcodec", "mjpeg", "pipe:1"],
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        timeout=_TIMEOUT_SECONDS,
-    )
-    if ran.returncode != 0 or not ran.stdout:
-        raise RuntimeError(f"ffmpeg failed: {ran.stderr.decode(errors='replace')[-2000:]}")
-    return ran.stdout
 
 
 def _still(src: str, poster: str, folder: str) -> str:

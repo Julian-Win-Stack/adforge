@@ -10,12 +10,14 @@ from django.core import mail
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
-from activity import post_question, tasks, timeline
+from accounts.emails import EmailVideo
+from activity import mailed_video, post_question, staff_mail, tasks, timeline
 from activity.models import PostAnswer, Row
-from chat.models import Message, Session
-from jobs.models import Job
+from adforge import file_store
+from chat.models import Attachment, Message, Session
+from jobs.models import Job, ProducedItem
 
-from .conftest import signed_in_client
+from .conftest import a_video, signed_in_client
 from .test_activity_reading import (  # noqa: F401
     ad,
     at,
@@ -335,6 +337,9 @@ def test_staff_get_one_email_per_ad_when_the_why_is_sent() -> None:
     session = chat(owner, 2)
     finished(session, 20, number=1, picked=10)
     finished(session, 21, number=2, picked=11)
+    shown = Attachment.objects.get(message__session=session, file__endswith="ad1.mp4")
+    Attachment.objects.filter(pk=shown.pk).update(ad=1)
+    file_store.keep_as(shown.file, a_video(90, 160, sound=True))
     answered(owner, session, 1, "not_yet", 40, why="The music is too loud.")
     answered(owner, session, 2, "yes", 41, why="")
 
@@ -349,6 +354,8 @@ def test_staff_get_one_email_per_ad_when_the_why_is_sent() -> None:
     assert "Where it stands: 2 ads made" in sent[0].body
     assert f"https://app.example.com/activity/{owner.pk}" in sent[0].body
     assert f"https://app.example.com/chats/{session.pk}" in sent[0].body
+    names = [part.get_filename() for part in sent[0].message().iter_attachments()]
+    assert names == ["still.jpg", "Ad 1.mp4"]
     assert "They wrote nothing" in sent[1].body
     assert mailed(43) == []
 
@@ -378,3 +385,20 @@ def test_answers_already_past_on_the_first_run_are_not_mailed() -> None:
 
     assert mailed(41) == []
     assert mailed(42) == []
+
+
+@pytest.mark.usefixtures("staff_inbox")
+def test_the_email_carries_the_version_they_answered_about_not_a_later_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner = shop()
+    session = chat(owner, 2)
+    first = finished(session, 20, number=1, picked=10)
+    finished(session, 45, number=2, picked=11)
+    ads = Job.objects.filter(session=session)
+    ProducedItem.objects.filter(job__number=2).update(job=ads.get(number=1), version=2)
+    answered(owner, session, 1, "not_yet", 40)
+    monkeypatch.setattr(mailed_video, "of", lambda video: EmailVideo(video.file, None, b""))
+
+    video = staff_mail._video(PostAnswer.objects.get())
+    assert video is not None and video.name == first

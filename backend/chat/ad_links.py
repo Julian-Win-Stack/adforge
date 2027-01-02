@@ -3,6 +3,7 @@ emails that send shops their ads (#1755)."""
 
 import uuid
 from collections.abc import Iterable
+from datetime import datetime
 
 from django.conf import settings
 from django.contrib.auth.models import User
@@ -67,9 +68,12 @@ def shared_videos(session: Session, made_by: User | None) -> list[SharedVideo]:
     return links
 
 
-def newest_shown(session: Session, ads: Iterable[uuid.UUID]) -> dict[uuid.UUID, Attachment]:
-    """For each of these ads, the newest of its finished videos that the chat has shown, with
-    its message. An ad whose finished videos the chat has not shown yet is left out."""
+def newest_shown(
+    session: Session, ads: Iterable[uuid.UUID], *, until: datetime | None = None
+) -> dict[uuid.UUID, Attachment]:
+    """For each of these ads, the newest of its finished videos that the chat has shown (by
+    `until`, when given), with its message. An ad whose finished videos the
+    chat has not shown yet is left out."""
     ad_of = dict(
         ProducedItem.objects.filter(
             job__in=list(ads), kind=ProducedItem.Kind.FINISHED_AD, scene__isnull=True
@@ -87,6 +91,8 @@ def newest_shown(session: Session, ads: Iterable[uuid.UUID]) -> dict[uuid.UUID, 
         .select_related("message")
         .order_by("message__seq", "position")
     )
+    if until is not None:
+        shown = shown.filter(message__created_at__lte=until)
     # Ordered oldest first, so the last one seen per ad is its newest.
     return {ad_of[video.file]: video for video in shown}
 
