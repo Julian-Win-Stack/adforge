@@ -15,6 +15,7 @@ from jobs.end_card_example import (
     HIDE_ONLY,
     HIDEABLE,
     PHOTO,
+    RATING,
     WHOLE_CARD,
     WORDS_COLOUR,
 )
@@ -56,7 +57,8 @@ class CardChange(BaseModel):
     part: Part
     do: Literal["set", "hide", "put_back"] = Field(
         description="set: show `to` in its place. hide: leave the part off (price, rating, "
-        "button, website or logo). put_back: back to the app's own."
+        "button, website or logo). put_back: back to the app's own; for the "
+        "rating, show the page's rating, which the app leaves off when it is weak."
     )
     to: str = Field(
         default="",
@@ -109,7 +111,9 @@ class ChangeEndCard(AdTool):
             if quote:
                 changes = dict(current.end_card_changes or {})
                 for change in self.changes:
-                    if change.do == "put_back":
+                    if change.do == "put_back" and change.part == RATING:
+                        changes[RATING] = end_card_example.SHOWN
+                    elif change.do == "put_back":
                         changes.pop(change.part, None)
                     else:
                         changes[change.part] = change.to.strip() if change.do == "set" else ""
@@ -221,6 +225,8 @@ def _own_photo_choice(job: Job, changes: list[CardChange]) -> bool:
 
 def _described(change: CardChange) -> str:
     part = _COLOUR_NAMES.get(change.part, change.part.replace("_", " "))
+    if change.do == "put_back" and change.part == RATING:
+        return "rating put back"
     if change.do == "put_back":
         return f"{part} put back to the app's own"
     if change.do == "hide":

@@ -2,6 +2,7 @@
 
 import json
 import math
+import re
 from collections.abc import Iterable, Iterator
 from typing import Any, TypedDict
 
@@ -129,6 +130,20 @@ def _rating(value: Any) -> str:
     if reviews is not None:
         count = f"{int(reviews)} {'review' if reviews == 1 else 'reviews'}"
     return f"{score}; {count}"
+
+
+_SCORE_AND_COUNT = re.compile(r"([\d.]+)(?:/([\d.]+))?; (\d+) reviews?")
+
+
+def strong_rating(rating: str) -> bool:
+    """Whether `rating`, as `_rating` writes it, is 4 of 5 or better from 5 reviews or more.
+    Another scale is held to the same share, and a page that names none means 5. A missing score
+    or count, or a score above its scale, can't show that it is."""
+    found = _SCORE_AND_COUNT.fullmatch(rating)
+    if found is None:
+        return False
+    score, scale, reviews = float(found[1]), float(found[2] or 5), int(found[3])
+    return 0 < score <= scale and score * 5 >= scale * 4 and reviews >= 5
 
 
 def _text(value: Any) -> str:

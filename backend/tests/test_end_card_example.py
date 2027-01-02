@@ -146,7 +146,7 @@ def test_the_working_end_card_sits_on_the_frames_middle(
             "Gift Boxed for Bridesmaids, Mothers and Graduates"
         )
     product.save()
-    product.selling_facts["rating"] = "4.9 stars; 1,200 reviews"
+    product.selling_facts["rating"] = "4.9/5; 1200 reviews"
     product.save(update_fields=["selling_facts"])
 
     boxes = _drawn_card(job)

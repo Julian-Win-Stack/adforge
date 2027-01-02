@@ -50,6 +50,14 @@ the card stays as decided above. Its own pick is the best real photo the shop ha
 photo the shop lacks, or when no photo may be shown. The same spec draws the card on a page of its own: 8 of the 154
 cards had been narrowed by the Producer's caption styles.
 
+## Changed on Jan 2, 2027: a weak rating stays off the card
+
+Decided by Julian on Dec 25, 2026. A shop's end card printed "1.5 · 2 reviews". The card now shows
+the page's rating only at 4 of 5 or better from 5 reviews or more, by code
+(`backend/jobs/selling_facts.py:strong_rating`); the two numbers are an untested guess he accepted.
+The owner's words win either way: hiding the rating takes it off, putting it back shows it however
+weak it is. The Producer still reads the rating as a page fact.
+
 ## What it changes in the app
 
 `backend/jobs/end_card_example.py:app_card`, `backend/agents/producer_words.py:WriteWordsPage`,
