@@ -202,6 +202,11 @@ def test_a_card_change_needs_the_owners_words_and_stays_through_later_pages(
     assert ready.words_page is not None and "1.5/5 · 2 reviews" in ready.words_page["html"]
     assert "the rating “1.5/5 · 2 reviews”" in answer
 
+    ready.product.selling_facts["rating"] = ""
+    ready.product.save(update_fields=["selling_facts"])
+    answer = _change(ready, "show our rating", {"part": "rating", "do": "put_back"})
+    assert "no rating: the product page gives none" in answer
+
 
 @pytest.mark.django_db(transaction=True)
 def test_the_producer_chooses_the_photo_without_the_owners_words_and_nothing_else(

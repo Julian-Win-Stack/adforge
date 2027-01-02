@@ -454,6 +454,8 @@ def app_card(job: Job, *, keep_photo: bool = True) -> AppCard:
     ]
     if not texts[FACT]:
         shows.append("no fact line yet: write_words_page sets it")
+    if changes.get(RATING) == SHOWN and not texts[RATING]:
+        shows.append("no rating: the product page gives none")
     return AppCard(html, tuple(line for line in shows if line))
 
 
@@ -535,7 +537,7 @@ def told(card: AppCard, changes: dict[str, str] | None) -> str:
         " Changes saved with the owner's words: "
         + "; ".join(
             f"{part.replace('_', ' ')} "
-            f"{'hidden' if value == '' else 'put back' if part == RATING else 'set'}"
+            f"{'hidden' if value == '' else 'put back' if value == SHOWN else 'set'}"
             for part, value in changes.items()
         )
         + "."
